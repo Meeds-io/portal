@@ -24,7 +24,7 @@
   <parent>
     <groupId>io.meeds.portal</groupId>
     <artifactId>portal.parent</artifactId>
-    <version>8.0.x-SNAPSHOT</version>
+    <version>8.0.x-meeds-qaui-SNAPSHOT</version>
   </parent>
 
   <artifactId>portal.web</artifactId>
