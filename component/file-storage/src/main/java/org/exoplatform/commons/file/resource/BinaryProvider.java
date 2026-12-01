@@ -63,7 +63,9 @@ public interface BinaryProvider {
    * read of a part of a large file.
    *
    * @param name binary name
-   * @param size binary size
+   * @param size the length of the stored binary: a store that reads it by
+   *          parts refuses another size with a
+   *          {@link org.exoplatform.commons.file.services.BinarySizeMismatchException}
    * @return the binary's stream, or null when the store has no such binary
    * @throws IOException when the binary cannot be read, a
    *           {@link org.exoplatform.commons.file.services.FileNotReadyException}

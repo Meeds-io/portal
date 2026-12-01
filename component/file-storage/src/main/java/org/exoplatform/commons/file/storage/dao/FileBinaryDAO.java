@@ -30,7 +30,9 @@ public interface FileBinaryDAO extends GenericDAO<FileBinaryEntity, Long> {
     FileBinaryEntity findFileBinaryByName(String name);
 
     /**
-     * Reads a part of a binary without loading the rest of it.
+     * Reads a part of a binary. A database implementation reads it without
+     * loading the rest of the binary; this default loads the binary whole and
+     * suits an implementation that holds its binaries in memory only.
      *
      * @param name binary name
      * @param offset index of the first byte to read, starting at 0
@@ -50,7 +52,10 @@ public interface FileBinaryDAO extends GenericDAO<FileBinaryEntity, Long> {
 
     /**
      * @param name binary name
-     * @return true when a binary has this name, its content not read
+     * @return true when a binary has this name. A database implementation
+     *         answers without reading the content; this default loads the
+     *         binary and suits an implementation that holds its binaries in
+     *         memory only.
      */
     default boolean existsByName(String name) {
       return findFileBinaryByName(name) != null;

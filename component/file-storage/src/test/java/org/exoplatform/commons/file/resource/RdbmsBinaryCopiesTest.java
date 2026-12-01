@@ -54,6 +54,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import org.exoplatform.commons.file.services.BinarySizeMismatchException;
 import org.exoplatform.commons.file.services.FileNotReadyException;
 
 /**
@@ -75,6 +76,8 @@ public class RdbmsBinaryCopiesTest {
   private final Map<String, byte[]> store   = new ConcurrentHashMap<>();
 
   private final AtomicInteger       queries = new AtomicInteger();
+
+  private final AtomicInteger       probes  = new AtomicInteger();
 
   private volatile Runnable         beforeQuery;
 
@@ -258,10 +261,17 @@ public class RdbmsBinaryCopiesTest {
 
   @Test
   public void aCopyEndingAtAnotherSizeIsDroppedAndAnsweredAsNotReady() throws Exception {
-    put("a", 2 * CHUNK + 10);
+    put("a", 3 * CHUNK);
     RdbmsBinaryCopies copies = copies(Long.MAX_VALUE, LONG, LONG, LONG);
+    // the binary is of the size given when the copy starts, and shorter before its end
+    beforeQuery = () -> {
+      if (queries.get() == 1) {
+        put("a", 2 * CHUNK + 10);
+      }
+    };
 
     assertThrows(FileNotReadyException.class, () -> copies.open("a", 3 * CHUNK));
+    assertEquals(1, probes.get());
     assertFalse(Files.exists(directory.resolve("a.tmp")));
     assertFalse(Files.exists(directory.resolve("a")));
   }
@@ -398,6 +408,38 @@ public class RdbmsBinaryCopiesTest {
     assertFalse(copies.accepts("a.tmp"));
     assertFalse(copies.accepts(""));
     assertFalse(copies.accepts(null));
+  }
+
+  @Test
+  public void aSizeThatIsNotTheBinarysMakesNoCopyAndRemovesNone() throws Exception {
+    put("a", 3 * CHUNK);
+    put("b", 3 * CHUNK);
+    RdbmsBinaryCopies copies = copies(4 * CHUNK, LONG, LONG, LONG);
+    copies.open("a", 3 * CHUNK).close();
+    queries.set(0);
+    probes.set(0);
+
+    for (long size : new long[] { Long.MAX_VALUE, 3 * CHUNK + 1L, 9L * CHUNK, 3 * CHUNK - 1L, 2L * CHUNK }) {
+      assertThrows(BinarySizeMismatchException.class, () -> copies.open("b", size));
+    }
+
+    assertEquals(0, queries.get());
+    assertEquals(5, probes.get());
+    assertTrue(Files.exists(directory.resolve("a")));
+    assertFalse(Files.exists(directory.resolve("b")));
+    assertFalse(Files.exists(directory.resolve("b.tmp")));
+    assertEquals(0, copies.getLockCount());
+  }
+
+  @Test
+  public void aReaderWhoseWaitTookItsTimeBoundAsksNothingOfTheStore() throws Exception {
+    put("a", 2 * CHUNK);
+    RdbmsBinaryCopies copies = copies(Long.MAX_VALUE, Duration.ofMillis(-1), LONG, LONG);
+
+    assertThrows(FileNotReadyException.class, () -> copies.open("a", 2 * CHUNK));
+
+    assertEquals(0, queries.get());
+    assertEquals(0, probes.get());
   }
 
   @Test
@@ -553,11 +595,19 @@ public class RdbmsBinaryCopiesTest {
 
   private byte[] readRange(String name, long offset, int length) {
     Runnable hook = beforeQuery;
-    if (hook != null) {
+    if (hook != null && length != RdbmsBinaryCopies.SIZE_PROBE_LENGTH) {
       hook.run();
     }
-    queries.incrementAndGet();
+    if (offset > Integer.MAX_VALUE) {
+      throw new IllegalStateException("The store reads no byte past the largest binary it can hold");
+    }
     byte[] content = store.get(name);
+    if (length == RdbmsBinaryCopies.SIZE_PROBE_LENGTH) {
+      // the check of the size, made once before a copy: not one of its queries
+      probes.incrementAndGet();
+    } else {
+      queries.incrementAndGet();
+    }
     if (content == null) {
       return null; // NOSONAR the reader's contract for a missing binary
     }

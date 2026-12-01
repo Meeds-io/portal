@@ -18,7 +18,6 @@
  */
 package org.exoplatform.commons.file.resource;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -84,17 +83,14 @@ public class BinaryProviderDelegateTest {
   }
 
   @Test
-  public void theFileSystemStoreStartsNoTaskAndLeavesTheDatabaseStoreStopped() {
+  public void theFileSystemStoreLeavesTheDatabaseStoreNeitherStartedNorStopped() {
     delegate = newDelegate("fs");
 
     delegate.start();
+    delegate.stop();
 
     verify(rdbmsStore, never()).start();
-    assertFalse(Thread.getAllStackTraces()
-                      .keySet()
-                      .stream()
-                      .anyMatch(thread -> thread.isAlive() && "files-binaries-copies-cleaner".equals(thread.getName())));
-    delegate.stop();
+    verify(rdbmsStore, never()).stop();
   }
 
   private static BinaryProviderDelegate newDelegate(String storageType) {

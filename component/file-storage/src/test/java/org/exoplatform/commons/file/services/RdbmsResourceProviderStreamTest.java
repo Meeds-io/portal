@@ -21,12 +21,16 @@ package org.exoplatform.commons.file.services;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.Random;
+import java.util.stream.Stream;
 
 import org.junit.After;
 import org.junit.Before;
@@ -46,6 +50,8 @@ public class RdbmsResourceProviderStreamTest extends CommonsJPAIntegrationTest {
 
   private static final int      LARGE = 2 * RdbmsBinaryCopies.CHUNK_SIZE + 1000;
 
+  private Path                  root;
+
   private Path                  directory;
 
   private RdbmsResourceProvider provider;
@@ -55,11 +61,12 @@ public class RdbmsResourceProviderStreamTest extends CommonsJPAIntegrationTest {
   public void setUp() {
     super.setUp();
     try {
-      directory = Files.createTempDirectory("rdbms-copies-test").resolve("copies");
+      root = Files.createTempDirectory("rdbms-copies-test");
     } catch (Exception e) {
       throw new IllegalStateException(e);
     }
-    PropertyManager.setProperty(RdbmsResourceProvider.COPIES_PATH_PROPERTY, directory.toString());
+    directory = root.resolve(RdbmsResourceProvider.COPIES_FOLDER);
+    PropertyManager.setProperty(RdbmsResourceProvider.COPIES_PATH_PROPERTY, root.toString());
     provider = new RdbmsResourceProvider(fileBinaryDAO);
   }
 
@@ -69,9 +76,10 @@ public class RdbmsResourceProviderStreamTest extends CommonsJPAIntegrationTest {
     provider.stop();
     // PropertyManager keeps the values it read: a blank one is read as unset
     PropertyManager.setProperty(RdbmsResourceProvider.COPIES_PATH_PROPERTY, "");
-    File[] files = directory.toFile().listFiles();
-    if (files != null) {
-      Arrays.stream(files).forEach(File::delete);
+    try (Stream<Path> files = Files.walk(root)) {
+      files.sorted(Comparator.reverseOrder()).map(Path::toFile).forEach(File::delete);
+    } catch (IOException e) {
+      throw new IllegalStateException(e);
     }
     super.tearDown();
   }
@@ -110,6 +118,54 @@ public class RdbmsResourceProviderStreamTest extends CommonsJPAIntegrationTest {
       assertTrue(Arrays.equals(content, stream.readAllBytes()));
     }
     assertFalse(Files.exists(directory.resolve("small")));
+  }
+
+  public void testASizeThatIsNotTheBinarysIsRefusedAndRemovesNoCopy() throws Exception {
+    create("kept", LARGE);
+    create("wrong", LARGE);
+    provider.openStream("kept", LARGE).close();
+
+    for (long size : new long[] { Long.MAX_VALUE, LARGE + 1L, 3L * LARGE, LARGE - 1L }) {
+      try {
+        provider.openStream("wrong", size);
+        fail("A size of " + size + " is not the binary's");
+      } catch (BinarySizeMismatchException e) {
+        // expected
+      }
+    }
+    assertTrue(Files.exists(directory.resolve("kept")));
+    assertFalse(Files.exists(directory.resolve("wrong")));
+    assertFalse(Files.exists(directory.resolve("wrong.tmp")));
+    assertNull(provider.openStream("unknownlarge", Long.MAX_VALUE));
+  }
+
+  public void testTheFilesOfTheConfiguredFolderAreLeftAsTheyAre() throws Exception {
+    Path foreign = Files.write(root.resolve("foreign.tmp"), new byte[] { 1 });
+    Path rights = Files.createFile(root.resolve("foreign"));
+    boolean posix = root.getFileSystem().supportedFileAttributeViews().contains("posix");
+    if (posix) {
+      Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("rwxr-xr-x"));
+    }
+    create("large", LARGE);
+    // a copy whose binary is gone: the cleaning task has run once it is removed
+    Path gone = Files.write(Files.createDirectories(directory).resolve("gone"), new byte[] { 1 });
+
+    provider.start();
+    provider.openStream("large", LARGE).close();
+    long limit = System.currentTimeMillis() + 10000;
+    while (Files.exists(gone) && System.currentTimeMillis() < limit) {
+      Thread.sleep(50);
+    }
+
+    assertFalse(Files.exists(gone));
+    assertTrue(Files.exists(directory.resolve("large")));
+    assertTrue(Files.exists(foreign));
+    assertTrue(Files.exists(rights));
+    if (posix) {
+      assertEquals("rwxr-xr-x", PosixFilePermissions.toString(Files.getPosixFilePermissions(root)));
+    }
+    Files.delete(foreign);
+    Files.delete(rights);
   }
 
   public void testMissingBinaryHasNoStream() throws Exception {

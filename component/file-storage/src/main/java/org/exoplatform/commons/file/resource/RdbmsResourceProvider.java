@@ -18,31 +18,30 @@
  */
 package org.exoplatform.commons.file.resource;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URL;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Calendar;
+import java.util.Date;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 import org.apache.commons.lang3.StringUtils;
 
+import org.exoplatform.commons.file.model.FileInfo;
+import org.exoplatform.commons.file.model.FileItem;
+import org.exoplatform.commons.file.storage.dao.FileBinaryDAO;
+import org.exoplatform.commons.file.storage.entity.FileBinaryEntity;
 import org.exoplatform.commons.utils.PropertyManager;
 import org.exoplatform.container.ExoContainer;
 import org.exoplatform.container.ExoContainerContext;
 import org.exoplatform.container.component.RequestLifeCycle;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
-import java.io.ByteArrayInputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.net.URL;
-import java.util.Calendar;
-import java.util.Date;
-
-import org.exoplatform.commons.file.model.FileInfo;
-import org.exoplatform.commons.file.model.FileItem;
-import org.exoplatform.commons.file.storage.dao.FileBinaryDAO;
-import org.exoplatform.commons.file.storage.entity.FileBinaryEntity;
 
 /**
  * This class provide database implementation of the File RDBMS API.
@@ -58,9 +57,9 @@ public class RdbmsResourceProvider implements BinaryProvider {
 
   public static final long         DEFAULT_UPLOAD_LIMIT     = 10;
 
-  private static final Log         LOG                      = ExoLogger.getLogger(RdbmsResourceProvider.class);
+  public static final String       COPIES_FOLDER            = "files-binaries";
 
-  private static final String      DEFAULT_COPIES_FOLDER    = "files-binaries";
+  private static final Log         LOG                      = ExoLogger.getLogger(RdbmsResourceProvider.class);
 
   private static final long        MEGABYTE                 = 1024L * 1024;
 
@@ -71,12 +70,7 @@ public class RdbmsResourceProvider implements BinaryProvider {
   private ScheduledExecutorService copiesCleaner;
 
   public RdbmsResourceProvider(FileBinaryDAO fileBinaryDAO) {
-    this(fileBinaryDAO, null);
-  }
-
-  RdbmsResourceProvider(FileBinaryDAO fileBinaryDAO, RdbmsBinaryCopies copies) {
     this.fileBinaryDAO = fileBinaryDAO;
-    this.copies = copies;
   }
 
   /**
@@ -218,6 +212,28 @@ public class RdbmsResourceProvider implements BinaryProvider {
     return "rdbms";
   }
 
+  @Override
+  public boolean equals(Object o) {
+    if (this == o) {
+      return true;
+    }
+    if (o == null || getClass() != o.getClass()) {
+      return false;
+    }
+    RdbmsResourceProvider that = (RdbmsResourceProvider) o;
+    return getLocation().equals(that.getLocation());
+  }
+
+  @Override
+  public int hashCode() {
+    return getLocation().hashCode();
+  }
+
+  @Override
+  public String toString() {
+    return getLocation();
+  }
+
   private void cleanUpCopies(ExoContainer container) {
     ExoContainerContext.setCurrentContainer(container);
     RequestLifeCycle.begin(container);
@@ -240,9 +256,16 @@ public class RdbmsResourceProvider implements BinaryProvider {
     return copies;
   }
 
+  /**
+   * @return the folder of the copies, one of their own under the configured
+   *         path: every file in it is taken as a copy, removed once its
+   *         binary is gone. The path is one of the server's local disk, never
+   *         shared between servers: each server locks, resumes and cleans its
+   *         copies on its own.
+   */
   private static Path getCopiesPath() {
     String path = PropertyManager.getProperty(COPIES_PATH_PROPERTY);
-    return StringUtils.isBlank(path) ? Paths.get(System.getProperty("java.io.tmpdir"), DEFAULT_COPIES_FOLDER) : Paths.get(path);
+    return Paths.get(StringUtils.isBlank(path) ? System.getProperty("java.io.tmpdir") : path, COPIES_FOLDER);
   }
 
   /**
@@ -275,25 +298,4 @@ public class RdbmsResourceProvider implements BinaryProvider {
     }
   }
 
-  @Override
-  public boolean equals(Object o) {
-    if (this == o) {
-      return true;
-    }
-    if (o == null || getClass() != o.getClass()) {
-      return false;
-    }
-    RdbmsResourceProvider that = (RdbmsResourceProvider) o;
-    return getLocation().equals(that.getLocation());
-  }
-
-  @Override
-  public int hashCode() {
-    return getLocation().hashCode();
-  }
-
-  @Override
-  public String toString() {
-    return getLocation();
-  }
 }

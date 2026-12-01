@@ -52,7 +52,10 @@ public interface FileService {
    * in memory, as the read of a part of a large file. The caller closes the
    * stream. To call outside a transaction: on the database store the first
    * read of a large file copies it, for up to 50 seconds, by queries that
-   * open no transaction of their own and join the caller's.
+   * open no transaction of their own and join the caller's. The size the
+   * file was written with has to be the length of its content: the database
+   * store reads a large file up to that size, and refuses another one with a
+   * {@link BinarySizeMismatchException}.
    *
    * @param id file id
    * @return the stream of the stored content, or null when the file does not

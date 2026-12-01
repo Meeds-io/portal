@@ -69,7 +69,6 @@ public class FileBinaryDAOImpl extends GenericDAOJPAImpl<FileBinaryEntity, Long>
     }
   }
 
-
   @Override
   @ContainerTransactional
   public byte[] findBinaryRange(String name, int offset, int length) {

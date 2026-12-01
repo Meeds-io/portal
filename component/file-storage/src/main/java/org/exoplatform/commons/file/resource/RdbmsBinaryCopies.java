@@ -43,6 +43,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
+import org.exoplatform.commons.file.services.BinarySizeMismatchException;
 import org.exoplatform.commons.file.services.FileNotReadyException;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
@@ -65,6 +66,9 @@ public class RdbmsBinaryCopies {
   public static final Duration             TEMP_IDLE        = Duration.ofHours(1);
 
   static final String                      TEMP_SUFFIX      = ".tmp";
+
+  /** The last byte of a binary and the one after it. */
+  static final int                         SIZE_PROBE_LENGTH = 2;
 
   private static final Log                 LOG              = ExoLogger.getLogger(RdbmsBinaryCopies.class);
 
@@ -135,6 +139,8 @@ public class RdbmsBinaryCopies {
    * @param name binary name
    * @param size binary size
    * @return the stream of the local copy, or null when no binary has this name
+   * @throws BinarySizeMismatchException when the size is not the length of the
+   *           stored binary: no copy is made and none is removed for it
    * @throws FileNotReadyException when the copy is not complete: another
    *           reader was still making it at the end of the wait, or this copy
    *           was abandoned at its time bound, counted from this call's start,
@@ -221,9 +227,36 @@ public class RdbmsBinaryCopies {
     }
   }
 
+  /**
+   * @return the lock of a binary's copy, kept until each thread that retained
+   *         it called {@link #releaseLock(String)}
+   */
+  ReentrantLock retainLock(String name) {
+    return locks.compute(name, (key, lock) -> {
+      RdbmsBinaryCopyLock retained = lock == null ? new RdbmsBinaryCopyLock() : lock;
+      retained.retain();
+      return retained;
+    });
+  }
+
+  void releaseLock(String name) {
+    locks.computeIfPresent(name, (key, lock) -> lock.release() == 0 ? null : lock);
+  }
+
+  int getLockCount() {
+    return locks.size();
+  }
+
   private boolean copy(String name, long size, Path copy, long requestStart) throws IOException {
-    createDirectory();
+    if (System.currentTimeMillis() > requestStart + copyBoundMillis) {
+      throw new FileNotReadyException("The local copy of binary " + name + " waited until its time bound");
+    }
     Path temp = getTemp(name);
+    if (!isSizeOfBinary(name, size)) {
+      delete(temp);
+      return false;
+    }
+    createDirectory();
     long offset = Files.exists(temp) ? Files.size(temp) : 0;
     if (offset > size) {
       delete(temp);
@@ -275,6 +308,27 @@ public class RdbmsBinaryCopies {
     return true;
   }
 
+  /**
+   * Reads the last byte expected and the one after it, before any room is
+   * made for the copy.
+   *
+   * @return false when no binary has this name
+   * @throws BinarySizeMismatchException when the binary ends before or after
+   *           the size given
+   */
+  private boolean isSizeOfBinary(String name, long size) throws IOException {
+    boolean readable = size > 0 && size <= Integer.MAX_VALUE;
+    byte[] end = readRange(name, readable ? size - 1 : 0, SIZE_PROBE_LENGTH);
+    if (end == null) {
+      return false;
+    }
+    if (!readable || end.length != 1) {
+      LOG.warn("Binary {} is not of the {} bytes its file declares, no local copy is made of it", name, size);
+      throw new BinarySizeMismatchException("Binary " + name + " is not of the size its file declares");
+    }
+    return true;
+  }
+
   private byte[] readRange(String name, long offset, int length) throws FileNotReadyException {
     try {
       return rangeReader.read(name, offset, length);
@@ -288,10 +342,10 @@ public class RdbmsBinaryCopies {
       if (!Files.isRegularFile(copy) || Files.size(copy) != size) {
         return null;
       }
-      InputStream stream = new FileInputStream(copy.toFile());
-      // The last use, read when a copy is removed to make room
+      // The last use, read when a copy is removed to make room. Set before the
+      // copy is opened: a copy removed meanwhile leaves no stream open.
       Files.setLastModifiedTime(copy, FileTime.fromMillis(System.currentTimeMillis()));
-      return stream;
+      return new FileInputStream(copy.toFile());
     } catch (FileNotFoundException | NoSuchFileException e) {
       return null;
     }
@@ -436,26 +490,6 @@ public class RdbmsBinaryCopies {
       }
     }
     return files;
-  }
-
-  /**
-   * @return the lock of a binary's copy, kept until each thread that retained
-   *         it called {@link #releaseLock(String)}
-   */
-  ReentrantLock retainLock(String name) {
-    return locks.compute(name, (key, lock) -> {
-      RdbmsBinaryCopyLock retained = lock == null ? new RdbmsBinaryCopyLock() : lock;
-      retained.retain();
-      return retained;
-    });
-  }
-
-  void releaseLock(String name) {
-    locks.computeIfPresent(name, (key, lock) -> lock.release() == 0 ? null : lock);
-  }
-
-  int getLockCount() {
-    return locks.size();
   }
 
   private Path getTemp(String name) {
