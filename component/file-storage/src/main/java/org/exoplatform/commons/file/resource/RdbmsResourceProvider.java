@@ -18,6 +18,20 @@
  */
 package org.exoplatform.commons.file.resource;
 
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+import org.apache.commons.lang3.StringUtils;
+
+import org.exoplatform.commons.utils.PropertyManager;
+import org.exoplatform.container.ExoContainer;
+import org.exoplatform.container.ExoContainerContext;
+import org.exoplatform.container.component.RequestLifeCycle;
+import org.exoplatform.services.log.ExoLogger;
+import org.exoplatform.services.log.Log;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -34,10 +48,76 @@ import org.exoplatform.commons.file.storage.entity.FileBinaryEntity;
  * This class provide database implementation of the File RDBMS API.
  */
 public class RdbmsResourceProvider implements BinaryProvider {
-  private FileBinaryDAO fileBinaryDAO;
+  public static final String       COPIES_PATH_PROPERTY     = "exo.files.binaries.rdbms.copies.path";
+
+  public static final String       COPIES_MAX_SIZE_PROPERTY = "exo.files.binaries.rdbms.copies.maxSize";
+
+  public static final String       UPLOAD_LIMIT_PROPERTY    = "exo.uploadLimit";
+
+  public static final long         DEFAULT_COPIES_MAX_SIZE  = 2048;
+
+  public static final long         DEFAULT_UPLOAD_LIMIT     = 10;
+
+  private static final Log         LOG                      = ExoLogger.getLogger(RdbmsResourceProvider.class);
+
+  private static final String      DEFAULT_COPIES_FOLDER    = "files-binaries";
+
+  private static final long        MEGABYTE                 = 1024L * 1024;
+
+  private FileBinaryDAO            fileBinaryDAO;
+
+  private RdbmsBinaryCopies        copies;
+
+  private ScheduledExecutorService copiesCleaner;
 
   public RdbmsResourceProvider(FileBinaryDAO fileBinaryDAO) {
+    this(fileBinaryDAO, null);
+  }
+
+  RdbmsResourceProvider(FileBinaryDAO fileBinaryDAO, RdbmsBinaryCopies copies) {
     this.fileBinaryDAO = fileBinaryDAO;
+    this.copies = copies;
+  }
+
+  /**
+   * Deletes the incomplete local copies a previous run left, then starts the
+   * hourly task that deletes the copies of the binaries the store no longer
+   * holds. The task runs on a thread of its own on each server, since the
+   * copies are local to it.
+   */
+  @Override
+  public void start() {
+    ExoContainer container = ExoContainerContext.getCurrentContainer();
+    getCopies().deleteTemps();
+    copiesCleaner = Executors.newSingleThreadScheduledExecutor(task -> {
+      Thread thread = new Thread(task, "files-binaries-copies-cleaner");
+      thread.setDaemon(true);
+      return thread;
+    });
+    copiesCleaner.scheduleWithFixedDelay(() -> cleanUpCopies(container), 0, 1, TimeUnit.HOURS);
+  }
+
+  @Override
+  public void stop() {
+    if (copiesCleaner != null) {
+      copiesCleaner.shutdownNow();
+      copiesCleaner = null;
+    }
+  }
+
+  /**
+   * A binary of at most {@link RdbmsBinaryCopies#CHUNK_SIZE} is read in one
+   * query. A larger one is read from its local copy, made first when this
+   * server has none.
+   */
+  @Override
+  public InputStream openStream(String name, long size) throws IOException {
+    if (size <= RdbmsBinaryCopies.CHUNK_SIZE || !getCopies().accepts(name)) {
+      FileBinaryEntity fileBinaryEntity = fileBinaryDAO.findFileBinaryByName(name);
+      byte[] bytes = fileBinaryEntity == null ? null : fileBinaryEntity.getData();
+      return bytes == null ? null : new ByteArrayInputStream(bytes);
+    }
+    return getCopies().open(name, size);
   }
 
   @Override
@@ -102,11 +182,13 @@ public class RdbmsResourceProvider implements BinaryProvider {
     FileBinaryEntity fileBinaryEntity = fileBinaryDAO.findFileBinaryByName(name);
     if (fileBinaryEntity != null)
       fileBinaryDAO.delete(fileBinaryEntity);
+    getCopies().remove(name);
   }
 
   @Override
   public boolean remove(FileInfo fileInfo) throws IOException {
     FileBinaryEntity fileBinaryEntity = fileBinaryDAO.findFileBinaryByName(fileInfo.getChecksum());
+    getCopies().remove(fileInfo.getChecksum());
     if (fileBinaryEntity != null) {
       fileBinaryDAO.delete(fileBinaryEntity);
       return true;
@@ -134,6 +216,63 @@ public class RdbmsResourceProvider implements BinaryProvider {
   @Override
   public String getLocation() {
     return "rdbms";
+  }
+
+  private void cleanUpCopies(ExoContainer container) {
+    ExoContainerContext.setCurrentContainer(container);
+    RequestLifeCycle.begin(container);
+    try {
+      getCopies().cleanUp();
+    } catch (Throwable e) { // NOSONAR a throw would end the scheduled task for good
+      LOG.warn("Error while cleaning the local copies of binaries", e);
+    } finally {
+      RequestLifeCycle.end();
+    }
+  }
+
+  private RdbmsBinaryCopies getCopies() {
+    if (copies == null) {
+      copies = new RdbmsBinaryCopies(getCopiesPath(),
+                                     getCopiesMaxSize(),
+                                     (name, offset, length) -> fileBinaryDAO.findBinaryRange(name, (int) offset, length),
+                                     fileBinaryDAO::existsByName);
+    }
+    return copies;
+  }
+
+  private static Path getCopiesPath() {
+    String path = PropertyManager.getProperty(COPIES_PATH_PROPERTY);
+    return StringUtils.isBlank(path) ? Paths.get(System.getProperty("java.io.tmpdir"), DEFAULT_COPIES_FOLDER) : Paths.get(path);
+  }
+
+  /**
+   * @return the bound of the local copies, in bytes: one under the largest
+   *         upload would refuse the copy of a file the platform accepted, so
+   *         it is raised to it
+   */
+  static long getCopiesMaxSize() {
+    long maxSize = getMegabytes(COPIES_MAX_SIZE_PROPERTY, DEFAULT_COPIES_MAX_SIZE);
+    long uploadLimit = getMegabytes(UPLOAD_LIMIT_PROPERTY, DEFAULT_UPLOAD_LIMIT);
+    if (maxSize < uploadLimit) {
+      LOG.warn("{}={} MB is under the upload limit {}={} MB, {} MB is used instead",
+               COPIES_MAX_SIZE_PROPERTY,
+               maxSize,
+               UPLOAD_LIMIT_PROPERTY,
+               uploadLimit,
+               uploadLimit);
+      maxSize = uploadLimit;
+    }
+    return maxSize * MEGABYTE;
+  }
+
+  private static long getMegabytes(String property, long defaultValue) {
+    String value = PropertyManager.getProperty(property);
+    try {
+      return StringUtils.isBlank(value) ? defaultValue : Long.parseLong(value.trim());
+    } catch (NumberFormatException e) {
+      LOG.warn("Invalid value '{}' for {}, {} MB is used instead", value, property, defaultValue);
+      return defaultValue;
+    }
   }
 
   @Override
