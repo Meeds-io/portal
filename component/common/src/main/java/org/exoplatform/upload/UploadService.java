@@ -651,6 +651,32 @@ public class UploadService {
     }
   }
 
+  /**
+   * Runs on a file that did not come through an upload the checks an upload
+   * gets at its reception: each {@link UploadFileValidator} that supports its
+   * name or type reads it.
+   *
+   * @param fileName file name
+   * @param mimeType type of the file, as read from its content by the caller
+   * @param file the file to check, left as it is
+   * @throws UploadRefusedException when a validator refuses the file
+   * @throws FileUploadException when the file cannot be read
+   */
+  public void validate(String fileName, String mimeType, File file) throws FileUploadException {
+    for (UploadFileValidator uploadFileValidator : getUploadFileValidators()) {
+      if (!uploadFileValidator.supports(fileName, mimeType)) {
+        continue;
+      }
+      try (InputStream inputStream = new FileInputStream(file)) {
+        uploadFileValidator.validate(fileName, mimeType, inputStream);
+      } catch (FileUploadException e) {
+        throw e instanceof UploadRefusedException refused ? refused : new UploadRefusedException(e);
+      } catch (IOException e) {
+        throw new FileUploadException("Unable to read the file for validation", e);
+      }
+    }
+  }
+
   private void validateUploadedFile(UploadResource upResource) throws FileUploadException {
     if (upResource == null || upResource.getStoreLocation() == null) {
       return;
@@ -662,22 +688,12 @@ public class UploadService {
     if (getUploadFileValidators().isEmpty()) {
       return;
     }
-
-    for (UploadFileValidator uploadFileValidator : getUploadFileValidators()) {
-      if (!uploadFileValidator.supports(upResource.getFileName(), upResource.getMimeType())) {
-        continue;
-      }
-      try (InputStream inputStream = new FileInputStream(file)) {
-        uploadFileValidator.validate(upResource.getFileName(), upResource.getMimeType(), inputStream);
-      } catch (FileUploadException e) {
-        upResource.setStatus(UploadResource.FAILED_STATUS);
-        removeRefusedUpload(upResource);
-        throw e instanceof UploadRefusedException refused ? refused : new UploadRefusedException(e);
-      } catch (IOException e) {
-        upResource.setStatus(UploadResource.FAILED_STATUS);
-        removeRefusedUpload(upResource);
-        throw new FileUploadException("Unable to read uploaded file for validation", e);
-      }
+    try {
+      validate(upResource.getFileName(), upResource.getMimeType(), file);
+    } catch (FileUploadException e) {
+      upResource.setStatus(UploadResource.FAILED_STATUS);
+      removeRefusedUpload(upResource);
+      throw e;
     }
   }
 
