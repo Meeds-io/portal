@@ -82,6 +82,11 @@ public class BinaryProviderDelegate implements BinaryProvider, Startable {
   }
 
   @Override
+  public InputStream openStream(String name, long size) throws IOException {
+    return delegate.openStream(name, size);
+  }
+
+  @Override
   public String getFilePath(FileInfo fileInfo) throws IOException {
     return delegate.getFilePath(fileInfo);
   }
@@ -173,10 +178,14 @@ public class BinaryProviderDelegate implements BinaryProvider, Startable {
     initBinaryProviderClass(provider);
     LOG.info("Binary provider used " + provider);
     delegate = ExoContainerContext.getCurrentContainer().getComponentInstanceOfType(binaryProviderClass);
+    delegate.start();
   }
 
   @Override
   public void stop() {
+    if (delegate != null) {
+      delegate.stop();
+    }
     plugins.clear();
   }
 }

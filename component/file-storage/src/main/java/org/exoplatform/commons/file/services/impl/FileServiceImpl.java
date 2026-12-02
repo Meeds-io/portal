@@ -107,6 +107,15 @@ public class FileServiceImpl implements FileService {
   }
 
   @Override
+  public InputStream getFileInputStream(long id) throws IOException {
+    FileInfo fileInfo = getFileInfo(id);
+    if (fileInfo == null || StringUtils.isEmpty(fileInfo.getChecksum())) {
+      return null;
+    }
+    return binaryProvider.openStream(fileInfo.getChecksum(), fileInfo.getSize());
+  }
+
+  @Override
   @ExoTransactional
   public FileItem writeFile(FileItem file) throws FileStorageException, IOException {
     FileInfo fileInfo = file.getFileInfo();

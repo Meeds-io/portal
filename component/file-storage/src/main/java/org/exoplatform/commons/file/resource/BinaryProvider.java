@@ -58,4 +58,36 @@ public interface BinaryProvider {
 
   String getLocation();
 
+  /**
+   * Opens the binary for a read that must not hold it whole in memory, as the
+   * read of a part of a large file.
+   *
+   * @param name binary name
+   * @param size the length of the stored binary: a store that reads it by
+   *          parts refuses another size with a
+   *          {@link org.exoplatform.commons.file.services.BinarySizeMismatchException}
+   * @return the binary's stream, or null when the store has no such binary
+   * @throws IOException when the binary cannot be read, a
+   *           {@link org.exoplatform.commons.file.services.FileNotReadyException}
+   *           when it cannot be read yet
+   */
+  default InputStream openStream(String name, long size) throws IOException {
+    return getStream(name);
+  }
+
+  /**
+   * Starts what the store runs beside its reads and writes. Called on the
+   * selected store only.
+   */
+  default void start() {
+    // Nothing to start by default
+  }
+
+  /**
+   * Stops what {@link #start()} started.
+   */
+  default void stop() {
+    // Nothing to stop by default
+  }
+
 }

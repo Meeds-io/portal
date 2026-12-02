@@ -90,6 +90,36 @@ public class UploadServiceTest {
   }
 
   @Test
+  public void anUploadAValidatorRefusesAtItsReceptionIsRemoved() throws Exception {
+    PortalContainerInfo containerInfo = mock(PortalContainerInfo.class);
+    when(containerInfo.getContainerName()).thenReturn("uploadServiceTest");
+    UploadFileValidator refusing = new UploadFileValidator() {
+      @Override
+      public boolean supports(String fileName, String mimeType) {
+        return "file.txt".equals(fileName);
+      }
+
+      @Override
+      public void validate(String fileName, String mimeType, java.io.InputStream inputStream) throws FileUploadException {
+        throw new FileUploadException("refused");
+      }
+    };
+    UploadService validatingService = new UploadService(containerInfo, null) {
+      @Override
+      List<UploadFileValidator> getUploadFileValidators() {
+        return List.of(refusing);
+      }
+    };
+    HttpServletRequest johnsRequest = multipartRequest("john");
+
+    FileUploadException refusal = assertThrows(UploadRefusedException.class,
+                                               () -> validatingService.createUploadResource("id1", johnsRequest));
+
+    assertEquals("refused", refusal.getMessage());
+    assertNull(validatingService.getUploadResource("id1"));
+  }
+
+  @Test
   public void anotherUserIsRefusedAnIdHeldByAUser() throws Exception {
     uploadService.createUploadResource("id1", multipartRequest("john"));
 
