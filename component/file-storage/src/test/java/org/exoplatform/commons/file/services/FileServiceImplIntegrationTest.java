@@ -86,6 +86,29 @@ public class FileServiceImplIntegrationTest extends AbstractKernelTest {
     assertEquals("test", IOUtils.toString(fileStream, StandardCharsets.UTF_8));
   }
 
+  public void testShouldOpenTheStoredStreamUntilTheFileIsDeleted() throws Exception {
+    FileService fileService = getContainer().getComponentInstanceOfType(FileService.class);
+    FileItem createdFile = fileService.writeFile(new FileItem(null,
+                                                              "stream1",
+                                                              "plain/text",
+                                                              null,
+                                                              4,
+                                                              new Date(),
+                                                              "john",
+                                                              false,
+                                                              new ByteArrayInputStream("test".getBytes())));
+    long fileId = createdFile.getFileInfo().getId();
+    try (InputStream stream = fileService.getFileInputStream(fileId)) {
+      assertNotNull(stream);
+      assertEquals("test", IOUtils.toString(stream, StandardCharsets.UTF_8));
+    }
+
+    fileService.deleteFile(fileId);
+
+    assertNull(fileService.getFileInputStream(fileId));
+    assertNull(fileService.getFileInputStream(fileId + 100000));
+  }
+
   public void testShouldReturnFilesByChecksum() throws Exception {
     FileService fileService = getContainer().getComponentInstanceOfType(FileService.class);
     FileItem createdFile1 = fileService.writeFile(new FileItem(null,

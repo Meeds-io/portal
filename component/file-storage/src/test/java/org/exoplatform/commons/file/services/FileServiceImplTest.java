@@ -134,6 +134,43 @@ public class FileServiceImplTest {
   }
 
   @Test
+  public void shouldOpenTheStoredStreamWithoutLoadingTheFile() throws Exception {
+    BinaryProvider binaryProvider = mock(BinaryProvider.class);
+    InputStream stored = new ByteArrayInputStream(new byte[] { 1, 2, 3 });
+    when(jpaDataStorage.getFileInfo(5L)).thenReturn(new FileInfo(5L, "video.mp4", "video/mp4", "file", 300, null, "", "sum", false));
+    when(binaryProvider.openStream("sum", 300)).thenReturn(stored);
+    FileService fileService = new FileServiceImpl(jpaDataStorage, binaryProvider, nameSpaceService, listenerService);
+
+    assertSame(stored, fileService.getFileInputStream(5L));
+    verify(binaryProvider, never()).getStream(anyString());
+    verify(binaryProvider, never()).getBytes(anyString());
+  }
+
+  @Test
+  public void shouldOpenNoStreamForADeletedOrMissingFile() throws Exception {
+    BinaryProvider binaryProvider = mock(BinaryProvider.class);
+    when(jpaDataStorage.getFileInfo(5L)).thenReturn(new FileInfo(5L, "video.mp4", "video/mp4", "file", 300, null, "", "sum", true));
+    when(jpaDataStorage.getFileInfo(6L)).thenReturn(null);
+    when(jpaDataStorage.getFileInfo(7L)).thenReturn(new FileInfo(7L, "video.mp4", "video/mp4", "file", 300, null, "", "", false));
+    FileService fileService = new FileServiceImpl(jpaDataStorage, binaryProvider, nameSpaceService, listenerService);
+
+    assertNull(fileService.getFileInputStream(5L));
+    assertNull(fileService.getFileInputStream(6L));
+    assertNull(fileService.getFileInputStream(7L));
+    verify(binaryProvider, never()).openStream(nullable(String.class), anyLong());
+  }
+
+  @Test
+  public void shouldLetAFileNotReadyReachTheCaller() throws Exception {
+    BinaryProvider binaryProvider = mock(BinaryProvider.class);
+    when(jpaDataStorage.getFileInfo(5L)).thenReturn(new FileInfo(5L, "video.mp4", "video/mp4", "file", 300, null, "", "sum", false));
+    when(binaryProvider.openStream("sum", 300)).thenThrow(new FileNotReadyException("copying"));
+    FileService fileService = new FileServiceImpl(jpaDataStorage, binaryProvider, nameSpaceService, listenerService);
+
+    assertThrows(FileNotReadyException.class, () -> fileService.getFileInputStream(5L));
+  }
+
+  @Test
   public void shouldWriteFile() throws Exception {
     BinaryProvider binaryProvider = new FileSystemResourceProvider(folder.getRoot().getAbsolutePath());
     // Given
