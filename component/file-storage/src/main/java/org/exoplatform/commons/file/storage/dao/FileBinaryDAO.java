@@ -18,6 +18,8 @@
  */
 package org.exoplatform.commons.file.storage.dao;
 
+import java.util.Arrays;
+
 import org.exoplatform.commons.api.persistence.GenericDAO;
 import org.exoplatform.commons.file.storage.entity.FileBinaryEntity;
 
@@ -26,4 +28,36 @@ import org.exoplatform.commons.file.storage.entity.FileBinaryEntity;
  */
 public interface FileBinaryDAO extends GenericDAO<FileBinaryEntity, Long> {
     FileBinaryEntity findFileBinaryByName(String name);
+
+    /**
+     * Reads a part of a binary. A database implementation reads it without
+     * loading the rest of the binary; this default loads the binary whole and
+     * suits an implementation that holds its binaries in memory only.
+     *
+     * @param name binary name
+     * @param offset index of the first byte to read, starting at 0
+     * @param length count of bytes to read
+     * @return the bytes read, fewer than asked when the binary ends before, or
+     *         null when no binary has this name
+     */
+    default byte[] findBinaryRange(String name, int offset, int length) {
+      FileBinaryEntity fileBinaryEntity = findFileBinaryByName(name);
+      if (fileBinaryEntity == null) {
+        return null; // NOSONAR null tells a missing binary from an empty part
+      }
+      byte[] data = fileBinaryEntity.getData() == null ? new byte[0] : fileBinaryEntity.getData();
+      int from = Math.min(offset, data.length);
+      return Arrays.copyOfRange(data, from, (int) Math.min((long) from + length, data.length));
+    }
+
+    /**
+     * @param name binary name
+     * @return true when a binary has this name. A database implementation
+     *         answers without reading the content; this default loads the
+     *         binary and suits an implementation that holds its binaries in
+     *         memory only.
+     */
+    default boolean existsByName(String name) {
+      return findFileBinaryByName(name) != null;
+    }
 }
