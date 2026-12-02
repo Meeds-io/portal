@@ -22,6 +22,7 @@ import org.exoplatform.commons.file.model.FileInfo;
 import org.exoplatform.commons.file.model.FileItem;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.List;
 
 /**
@@ -45,6 +46,31 @@ public interface FileService {
    *           occurred.
    */
   public FileItem getFile(long id) throws FileStorageException;
+
+  /**
+   * Opens the stored content of a file for a read that must not hold it whole
+   * in memory, as the read of a part of a large file. The caller closes the
+   * stream. To call outside a transaction: on the database store the first
+   * read of a large file copies it, for up to 50 seconds, by queries that
+   * open no transaction of their own and join the caller's. The size the
+   * file was written with has to be the length of its content: the database
+   * store reads a large file up to that size, and refuses another one with a
+   * {@link BinarySizeMismatchException}.
+   *
+   * @param id file id
+   * @return the stream of the stored content, or null when the file does not
+   *         exist, is deleted or has no stored content
+   * @throws IOException when the content cannot be read, a
+   *           {@link FileNotReadyException} when it cannot be read yet
+   */
+  default InputStream getFileInputStream(long id) throws IOException {
+    try {
+      FileItem file = getFile(id);
+      return file == null ? null : file.getAsStream();
+    } catch (FileStorageException e) {
+      throw new IOException("Cannot read the content of file " + id, e);
+    }
+  }
 
   /**
    * Store the file using the provided DAO and binary provider. This method is
