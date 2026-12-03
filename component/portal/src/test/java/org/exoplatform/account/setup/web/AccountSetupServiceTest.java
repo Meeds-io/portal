@@ -20,7 +20,6 @@ package org.exoplatform.account.setup.web;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
@@ -43,6 +42,7 @@ import org.junit.runner.RunWith;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnitRunner;
 
+import org.exoplatform.account.setup.constant.SetupState;
 import org.exoplatform.commons.api.settings.SettingService;
 import org.exoplatform.commons.api.settings.SettingValue;
 import org.exoplatform.commons.api.settings.data.Context;
@@ -207,7 +207,7 @@ public class AccountSetupServiceTest {
 
     assertTrue(accountSetupService.mustSkipAccountSetup());
     assertFalse(accountSetupService.isAccountSetupAllowed());
-    assertNull(accountSetupService.getStoredSetupDone());
+    assertEquals(SetupState.UNKNOWN, accountSetupService.getStoredSetupState());
   }
 
   @Test
