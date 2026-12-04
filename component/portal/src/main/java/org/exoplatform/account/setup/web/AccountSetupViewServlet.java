@@ -23,6 +23,7 @@ import java.io.IOException;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.*;
 
+import org.exoplatform.account.setup.constant.SetupState;
 import org.exoplatform.container.PortalContainer;
 
 public class AccountSetupViewServlet extends HttpServlet {
@@ -36,11 +37,11 @@ public class AccountSetupViewServlet extends HttpServlet {
     PortalContainer container = PortalContainer.getInstance();
     accountSetupService = container.getComponentInstanceOfType(AccountSetupService.class);
     // The screen is offered only when the stored state says the platform was never set up
-    Boolean setupDone = accountSetupService.getStoredSetupDone();
-    if (setupDone == null) {
+    SetupState setupState = accountSetupService.getStoredSetupState();
+    if (setupState == SetupState.UNKNOWN) {
       // The store can't be read: neither the screen nor a redirect to a filter that forwards back here
       response.sendError(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
-    } else if (setupDone) {
+    } else if (setupState == SetupState.DONE) {
       response.sendRedirect("/");
     } else {
       // Redirect to requested page

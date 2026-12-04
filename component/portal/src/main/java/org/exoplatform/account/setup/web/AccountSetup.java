@@ -27,6 +27,7 @@ import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
 
 import org.gatein.wci.ServletContainerFactory;
+import org.gatein.wci.authentication.AuthenticationException;
 import org.gatein.wci.security.Credentials;
 
 import org.exoplatform.container.PortalContainer;
@@ -101,7 +102,12 @@ public class AccountSetup extends HttpServlet {
           }
         };
         Credentials credentials = new Credentials(userNameAccount, userPasswordAccount);
-        ServletContainerFactory.getServletContainer().login(wrappedRequest, response, credentials);
+        try {
+          ServletContainerFactory.getServletContainer().login(wrappedRequest, response, credentials);
+        } catch (ServletException | IOException | AuthenticationException | IllegalStateException e) {
+          LOG.warn("The account setup ran but the automatic sign-in failed: {}", e.getMessage());
+          LOG.debug("Account setup sign-in failure", e);
+        }
       }
       redirectURI = "/" + PortalContainer.getCurrentPortalContainerName();
     }
