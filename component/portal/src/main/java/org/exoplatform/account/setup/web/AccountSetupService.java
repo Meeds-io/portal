@@ -18,6 +18,7 @@
  */
 package org.exoplatform.account.setup.web;
 
+import org.exoplatform.account.setup.constant.SetupState;
 import org.exoplatform.commons.api.settings.SettingService;
 import org.exoplatform.commons.api.settings.SettingValue;
 import org.exoplatform.commons.api.settings.data.Context;
@@ -74,9 +75,8 @@ public class AccountSetupService {
     if (Boolean.TRUE.equals(skipSetup)) {
       return true;
     }
-    Boolean setupDone = readSetupDone(false);
     // An uncertain answer counts as "done": no setup screen is offered
-    return setupDone != Boolean.FALSE;
+    return readSetupState(false) != SetupState.NOT_DONE;
   }
 
   /**
@@ -84,16 +84,18 @@ public class AccountSetupService {
    *         positively says that the setup is not done
    */
   public boolean isAccountSetupAllowed() {
-    return getStoredSetupDone() == Boolean.FALSE;
+    return getStoredSetupState() == SetupState.NOT_DONE;
   }
 
   /**
-   * @return the setup state read from the store, never from a cache: true when
-   *         the setup is done (or skipped), false when it is not, null when
-   *         this can't be told (the read failed)
+   * @return the setup state: NOT_DONE and UNKNOWN only from a read of the
+   *         store, never of a cache; DONE also from {@code accountsetup.skip},
+   *         developing mode, or this node's remembered flag, set by an earlier
+   *         read that said the setup was done or by
+   *         {@link #setSkipSetup(boolean)}
    */
-  public Boolean getStoredSetupDone() {
-    return readSetupDone(true);
+  public SetupState getStoredSetupState() {
+    return readSetupState(true);
   }
 
   /**
@@ -187,31 +189,32 @@ public class AccountSetupService {
   /**
    * @param fromStore true to read the stored state, false to allow a cached
    *          read
-   * @return TRUE when the setup is done or skipped, FALSE when it positively
-   *         is not, null when this can't be told (the read failed)
+   * @return DONE when the setup is done or skipped, NOT_DONE when it
+   *         positively is not, UNKNOWN when this can't be told (the read
+   *         failed)
    */
-  private Boolean readSetupDone(boolean fromStore) {
+  private SetupState readSetupState(boolean fromStore) {
     String propertySetupSkip = PropertyManager.getProperty(ACCOUNT_SETUP_SKIP_PROPERTY);
     if (propertySetupSkip == null) {
       LOG.debug("Property accountsetup.skip not found in configuration.properties");
       propertySetupSkip = "false";
     }
     if (propertySetupSkip.equals("true") || PropertyManager.isDevelopping() || Boolean.TRUE.equals(skipSetup)) {
-      return Boolean.TRUE;
+      return SetupState.DONE;
     }
     try {
       SettingValue<?> node = fromStore ? settingService.getFromStore(Context.GLOBAL, Scope.GLOBAL, ACCOUNT_SETUP_NODE)
                                        : settingService.getOrThrow(Context.GLOBAL, Scope.GLOBAL, ACCOUNT_SETUP_NODE);
       if (node == null) {
-        return Boolean.FALSE;
+        return SetupState.NOT_DONE;
       }
       // Every read that says "set up", cached or stored, is remembered
       skipSetup = true;
-      return Boolean.TRUE;
+      return SetupState.DONE;
     } catch (Exception e) {
       LOG.warn("Can not read the account setup state: {}", e.getMessage());
       LOG.debug("Account setup state read failure", e);
-      return null;
+      return SetupState.UNKNOWN;
     }
   }
 }

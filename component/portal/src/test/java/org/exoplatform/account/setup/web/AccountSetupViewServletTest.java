@@ -36,6 +36,7 @@ import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import org.exoplatform.account.setup.constant.SetupState;
 import org.exoplatform.container.PortalContainer;
 
 public class AccountSetupViewServletTest {
@@ -79,7 +80,7 @@ public class AccountSetupViewServletTest {
 
   @Test
   public void redirectsWhenTheStoredStateSaysTheSetupIsDone() throws Exception {
-    when(accountSetupService.getStoredSetupDone()).thenReturn(true);
+    when(accountSetupService.getStoredSetupState()).thenReturn(SetupState.DONE);
 
     servlet.doGet(request, response);
 
@@ -89,7 +90,7 @@ public class AccountSetupViewServletTest {
 
   @Test
   public void answersUnavailableWhenTheStoredStateCannotBeRead() throws Exception {
-    when(accountSetupService.getStoredSetupDone()).thenReturn(null);
+    when(accountSetupService.getStoredSetupState()).thenReturn(SetupState.UNKNOWN);
 
     servlet.doGet(request, response);
 
@@ -100,7 +101,7 @@ public class AccountSetupViewServletTest {
 
   @Test
   public void showsTheScreenWhenTheStoredStateSaysTheSetupIsNotDone() throws Exception {
-    when(accountSetupService.getStoredSetupDone()).thenReturn(false);
+    when(accountSetupService.getStoredSetupState()).thenReturn(SetupState.NOT_DONE);
 
     servlet.doGet(request, response);
 

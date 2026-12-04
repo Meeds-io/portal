@@ -20,20 +20,25 @@ package org.exoplatform.account.setup.web;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
+
 import org.gatein.wci.ServletContainer;
 import org.gatein.wci.ServletContainerFactory;
+import org.gatein.wci.authentication.AuthenticationException;
 import org.gatein.wci.security.Credentials;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.MockedStatic;
 
+import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
@@ -132,5 +137,72 @@ public class AccountSetupTest {
 
     verify(servletContainer).login(any(HttpServletRequest.class), eq(response), any(Credentials.class));
     verify(response).sendRedirect("/portal");
+  }
+
+  @Test
+  public void redirectsWhenTheSignInOfTheCreatedAccountIsRefused() throws Exception {
+    stubCreatedAccount();
+    doThrow(new AuthenticationException(new ServletException("login failed"))).when(servletContainer)
+                                                                              .login(any(HttpServletRequest.class),
+                                                                                     eq(response),
+                                                                                     any(Credentials.class));
+
+    servlet.doGet(request, response);
+
+    verify(servletContainer).login(any(HttpServletRequest.class), eq(response), any(Credentials.class));
+    verify(response).sendRedirect("/portal");
+  }
+
+  @Test
+  public void redirectsWhenTheSignInOfTheCreatedAccountFindsAUserAlreadyLoggedIn() throws Exception {
+    stubCreatedAccount();
+    doThrow(new IllegalStateException("already logged in")).when(servletContainer)
+                                                           .login(any(HttpServletRequest.class),
+                                                                  eq(response),
+                                                                  any(Credentials.class));
+
+    servlet.doGet(request, response);
+
+    verify(servletContainer).login(any(HttpServletRequest.class), eq(response), any(Credentials.class));
+    verify(response).sendRedirect("/portal");
+  }
+
+  /**
+   * The Tomcat SPI wraps a login failure into {@code AuthenticationException};
+   * this pins the declared checked exception, unreachable through WCI's Tomcat
+   * implementation today.
+   */
+  @Test
+  public void redirectsWhenTheSignInOfTheCreatedAccountFailsOnIo() throws Exception {
+    stubCreatedAccount();
+    doThrow(new IOException("login failed")).when(servletContainer)
+                                            .login(any(HttpServletRequest.class), eq(response), any(Credentials.class));
+
+    servlet.doGet(request, response);
+
+    verify(response).sendRedirect("/portal");
+  }
+
+  /**
+   * The Tomcat SPI wraps a login failure into {@code AuthenticationException};
+   * this pins the declared checked exception, unreachable through WCI's Tomcat
+   * implementation today.
+   */
+  @Test
+  public void redirectsWhenTheSignInOfTheCreatedAccountFailsOnServletException() throws Exception {
+    stubCreatedAccount();
+    doThrow(new ServletException("login failed")).when(servletContainer)
+                                                 .login(any(HttpServletRequest.class), eq(response), any(Credentials.class));
+
+    servlet.doGet(request, response);
+
+    verify(response).sendRedirect("/portal");
+  }
+
+  private void stubCreatedAccount() {
+    when(request.getParameter("username")).thenReturn("admin");
+    when(request.getParameter("password")).thenReturn("password1");
+    when(accountSetupService.mustSkipAccountSetup()).thenReturn(false);
+    when(accountSetupService.createAccount(any(), any(), any(), any(), any(), any())).thenReturn(true);
   }
 }
