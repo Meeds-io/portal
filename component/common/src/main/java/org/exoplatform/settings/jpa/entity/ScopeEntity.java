@@ -44,7 +44,8 @@ import jakarta.persistence.Table;
         "AND s.type = :scopeType "),
     @NamedQuery(name = "SettingsScopeEntity.getScopeWithNullName", query = "SELECT s FROM SettingsScopeEntity s " +
         "WHERE s.name IS NULL " +
-        "AND s.type = :scopeType ")
+        "AND s.type = :scopeType " +
+        "ORDER BY s.id ")
 })
 public class ScopeEntity {
   @Id

@@ -30,6 +30,7 @@ import org.gatein.wci.ServletContainerFactory;
 import org.gatein.wci.authentication.AuthenticationException;
 import org.gatein.wci.security.Credentials;
 
+import org.exoplatform.account.setup.exception.AccountSetupFailedException;
 import org.exoplatform.container.PortalContainer;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
@@ -75,7 +76,12 @@ public class AccountSetup extends HttpServlet {
         LOG.warn("Direct access to Account Setup Form.");
       }
       if (skipRequested && !accountSetupService.mustSkipAccountSetup()) {
-        accountSetupService.setSkipSetup(true);
+        try {
+          accountSetupService.setSkipSetup(true);
+        } catch (AccountSetupFailedException e) {
+          sendSetupFailure(response);
+          return;
+        }
       }
       redirectURI = "/" + PortalContainer.getCurrentPortalContainerName();
     } else {
@@ -86,12 +92,18 @@ public class AccountSetup extends HttpServlet {
       String userPasswordAccount = request.getParameter(USER_PASSWORD_ACCOUNT);
       String adminPassword = request.getParameter(ADMIN_PASSWORD);
 
-      boolean created = accountSetupService.createAccount(userNameAccount,
-                                                          firstNameAccount,
-                                                          lastNameAccount,
-                                                          emailAccount,
-                                                          userPasswordAccount,
-                                                          adminPassword);
+      boolean created;
+      try {
+        created = accountSetupService.createAccount(userNameAccount,
+                                                    firstNameAccount,
+                                                    lastNameAccount,
+                                                    emailAccount,
+                                                    userPasswordAccount,
+                                                    adminPassword);
+      } catch (AccountSetupFailedException e) {
+        sendSetupFailure(response);
+        return;
+      }
 
       if (created) {
         // Redirect to requested page
@@ -118,6 +130,14 @@ public class AccountSetup extends HttpServlet {
   @Override
   protected void doPost(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
     doGet(request, response);
+  }
+
+  /**
+   * Answers that the setup could not be completed, with no sign-in and no
+   * redirect. The service has logged the cause.
+   */
+  private void sendSetupFailure(HttpServletResponse response) throws IOException {
+    response.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "The account setup could not be completed");
   }
 
 }

@@ -42,6 +42,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import org.exoplatform.account.setup.exception.AccountSetupFailedException;
 import org.exoplatform.container.PortalContainer;
 
 public class AccountSetupTest {
@@ -197,6 +198,32 @@ public class AccountSetupTest {
     servlet.doGet(request, response);
 
     verify(response).sendRedirect("/portal");
+  }
+
+  @Test
+  public void answersAnErrorWithoutSignInWhenTheSetupFails() throws Exception {
+    when(request.getParameter("username")).thenReturn("admin");
+    when(request.getParameter("password")).thenReturn("password1");
+    when(accountSetupService.mustSkipAccountSetup()).thenReturn(false);
+    when(accountSetupService.createAccount(any(), any(), any(), any(), any(), any()))
+        .thenThrow(new AccountSetupFailedException("not recorded"));
+
+    servlet.doGet(request, response);
+
+    servletContainerFactory.verify(ServletContainerFactory::getServletContainer, never());
+    verify(response).sendError(eq(HttpServletResponse.SC_INTERNAL_SERVER_ERROR), any(String.class));
+    verify(response, never()).sendRedirect(any(String.class));
+  }
+
+  @Test
+  public void answersAnErrorWhenTheSkipButtonCanNotRecordTheSetup() throws Exception {
+    when(request.getParameter("setupbutton")).thenReturn("skipform");
+    doThrow(new AccountSetupFailedException("not recorded")).when(accountSetupService).setSkipSetup(true);
+
+    servlet.doGet(request, response);
+
+    verify(response).sendError(eq(HttpServletResponse.SC_INTERNAL_SERVER_ERROR), any(String.class));
+    verify(response, never()).sendRedirect(any(String.class));
   }
 
   private void stubCreatedAccount() {

@@ -20,11 +20,15 @@ package org.exoplatform.account.setup.web;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -33,16 +37,22 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnitRunner;
 
 import org.exoplatform.account.setup.constant.SetupState;
+import org.exoplatform.account.setup.exception.AccountSetupFailedException;
 import org.exoplatform.commons.api.settings.SettingService;
 import org.exoplatform.commons.api.settings.SettingValue;
 import org.exoplatform.commons.api.settings.data.Context;
@@ -173,6 +183,11 @@ public class AccountSetupServiceTest {
     MembershipType anyType = mock(MembershipType.class);
     when(membershipTypeHandler.findMembershipType("*")).thenReturn(anyType);
 
+    when(settingService.setIfAbsent(any(Context.class),
+                                    any(Scope.class),
+                                    eq(AccountSetupService.ACCOUNT_SETUP_NODE),
+                                    any(SettingValue.class))).thenReturn(true);
+
     AccountSetupService accountSetupService = new AccountSetupService(settingService, orgService);
     assertTrue(accountSetupService.createAccount("admin", "Admin", "Admin", "admin@example.com", "password1", "rootPassword"));
 
@@ -244,7 +259,7 @@ public class AccountSetupServiceTest {
 
     assertFalse(created);
     verify(organizationService, never()).getUserHandler();
-    verify(settingService, never()).set(any(Context.class), any(Scope.class), any(String.class), any(SettingValue.class));
+    verify(settingService, never()).setIfAbsent(any(Context.class), any(Scope.class), any(String.class), any(SettingValue.class));
   }
 
   @Test
@@ -260,7 +275,7 @@ public class AccountSetupServiceTest {
 
     assertFalse(created);
     verify(organizationService, never()).getUserHandler();
-    verify(settingService, never()).set(any(Context.class), any(Scope.class), any(String.class), any(SettingValue.class));
+    verify(settingService, never()).setIfAbsent(any(Context.class), any(Scope.class), any(String.class), any(SettingValue.class));
   }
 
   @Test
@@ -304,23 +319,9 @@ public class AccountSetupServiceTest {
     PropertyManager.setProperty(AccountSetupService.ACCOUNT_SETUP_SKIP_PROPERTY, "");
     PropertyManager.setProperty(PropertyManager.DEVELOPING, "");
     AtomicBoolean stored = new AtomicBoolean(false);
-    when(settingService.getFromStore(any(Context.class),
-                                     any(Scope.class),
-                                     eq(AccountSetupService.ACCOUNT_SETUP_NODE))).thenAnswer(i -> stored.get() ? new SettingValue("true") : null);
-    doAnswer(i -> {
-      stored.set(true);
-      return null;
-    }).when(settingService).set(any(Context.class), any(Scope.class), any(String.class), any(SettingValue.class));
-
-    OrganizationService orgService = mock(OrganizationService.class,
-                                          withSettings().extraInterfaces(ComponentRequestLifecycle.class));
+    stubStore(stored);
     UserHandler userHandler = mock(UserHandler.class);
-    when(orgService.getUserHandler()).thenReturn(userHandler);
-    when(orgService.getGroupHandler()).thenReturn(mock(GroupHandler.class));
-    when(orgService.getMembershipHandler()).thenReturn(mock(MembershipHandler.class));
-    when(orgService.getMembershipTypeHandler()).thenReturn(mock(MembershipTypeHandler.class));
-    when(userHandler.findUserByName("root")).thenReturn(new UserImpl("root"));
-    when(userHandler.createUserInstance(any(String.class))).thenAnswer(i -> new UserImpl(i.getArgument(0)));
+    OrganizationService orgService = mockOrganizationService(userHandler);
     CountDownLatch release = new CountDownLatch(1);
     CountDownLatch reached = new CountDownLatch(1);
     AtomicInteger created = new AtomicInteger();
@@ -343,21 +344,226 @@ public class AccountSetupServiceTest {
     assertTrue(reached.await(10, TimeUnit.SECONDS));
     Thread second = new Thread(submit);
     second.start();
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-    while (second.getState() == Thread.State.NEW || second.getState() == Thread.State.RUNNABLE) {
-      if (System.nanoTime() > deadline) {
-        release.countDown();
-        fail("The second submission neither blocked nor finished");
-      }
-      Thread.sleep(5);
-    }
-    Thread.sleep(100);
+    second.join(10000);
     release.countDown();
     first.join(10000);
-    second.join(10000);
 
     assertFalse(first.isAlive() || second.isAlive());
     assertEquals(1, accepted.get());
     assertEquals(1, created.get());
+  }
+
+  /**
+   * With a store that records the setup once, whichever node asks, the setup
+   * of one node runs and the other is refused, with the root password and the
+   * accounts unchanged.
+   */
+  @Test
+  public void shouldRunOnlyOneOfTwoSetupsSubmittedAtTheSameTimeOnTwoNodes() throws Exception {
+    PropertyManager.setProperty(AccountSetupService.ACCOUNT_SETUP_SKIP_PROPERTY, "");
+    PropertyManager.setProperty(PropertyManager.DEVELOPING, "");
+    AtomicBoolean stored = new AtomicBoolean(false);
+    CyclicBarrier bothRead = new CyclicBarrier(2);
+    when(settingService.getFromStore(any(Context.class),
+                                     any(Scope.class),
+                                     eq(AccountSetupService.ACCOUNT_SETUP_NODE))).thenAnswer(i -> {
+                                       boolean done = stored.get();
+                                       bothRead.await(10, TimeUnit.SECONDS);
+                                       return done ? new SettingValue("true") : null;
+                                     });
+    when(settingService.setIfAbsent(any(Context.class),
+                                    any(Scope.class),
+                                    eq(AccountSetupService.ACCOUNT_SETUP_NODE),
+                                    any(SettingValue.class))).thenAnswer(i -> stored.compareAndSet(false, true));
+    UserHandler userHandler = mock(UserHandler.class);
+    OrganizationService orgService = mockOrganizationService(userHandler);
+    AccountSetupService firstNode = new AccountSetupService(settingService, orgService);
+    AccountSetupService secondNode = new AccountSetupService(settingService, orgService);
+
+    ExecutorService executor = Executors.newFixedThreadPool(2);
+    try {
+      Future<Boolean> first = executor.submit(() -> firstNode.createAccount("admin1",
+                                                                            "Admin",
+                                                                            "One",
+                                                                            "admin1@example.com",
+                                                                            "password1",
+                                                                            "rootPassword1"));
+      Future<Boolean> second = executor.submit(() -> secondNode.createAccount("admin2",
+                                                                              "Admin",
+                                                                              "Two",
+                                                                              "admin2@example.com",
+                                                                              "password2",
+                                                                              "rootPassword2"));
+      boolean firstRan = first.get(20, TimeUnit.SECONDS);
+      boolean secondRan = second.get(20, TimeUnit.SECONDS);
+
+      assertTrue(firstRan ^ secondRan);
+    } finally {
+      executor.shutdownNow();
+    }
+    verify(userHandler, times(1)).createUser(any(User.class), eq(true));
+    verify(userHandler, times(1)).saveUser(any(User.class), eq(false));
+    assertTrue(firstNode.mustSkipAccountSetup());
+    assertTrue(secondNode.mustSkipAccountSetup());
+  }
+
+  @Test
+  public void shouldRecordTheSetupBeforeTouchingAnyAccount() throws Exception {
+    PropertyManager.setProperty(AccountSetupService.ACCOUNT_SETUP_SKIP_PROPERTY, "");
+    PropertyManager.setProperty(PropertyManager.DEVELOPING, "");
+    stubStore(new AtomicBoolean(false));
+    UserHandler userHandler = mock(UserHandler.class);
+    OrganizationService orgService = mockOrganizationService(userHandler);
+
+    AccountSetupService accountSetupService = new AccountSetupService(settingService, orgService);
+    assertTrue(accountSetupService.createAccount("admin", "Admin", "Admin", "admin@example.com", "password1", "rootPassword"));
+
+    InOrder order = inOrder(settingService, userHandler);
+    order.verify(settingService).setIfAbsent(any(Context.class),
+                                             any(Scope.class),
+                                             eq(AccountSetupService.ACCOUNT_SETUP_NODE),
+                                             any(SettingValue.class));
+    order.verify(userHandler).saveUser(any(User.class), eq(false));
+    order.verify(userHandler).createUser(any(User.class), eq(true));
+  }
+
+  @Test
+  public void shouldRefuseTheAccountCreationWhenAnotherSetupIsRecordedFirst() throws Exception {
+    PropertyManager.setProperty(AccountSetupService.ACCOUNT_SETUP_SKIP_PROPERTY, "");
+    PropertyManager.setProperty(PropertyManager.DEVELOPING, "");
+    when(settingService.getFromStore(any(Context.class),
+                                     any(Scope.class),
+                                     eq(AccountSetupService.ACCOUNT_SETUP_NODE))).thenReturn(null);
+    when(settingService.setIfAbsent(any(Context.class),
+                                    any(Scope.class),
+                                    eq(AccountSetupService.ACCOUNT_SETUP_NODE),
+                                    any(SettingValue.class))).thenReturn(false);
+
+    UserHandler userHandler = mock(UserHandler.class);
+    OrganizationService orgService = mockOrganizationService(userHandler);
+    AccountSetupService accountSetupService = new AccountSetupService(settingService, orgService);
+
+    assertFalse(accountSetupService.createAccount("admin", "Admin", "Admin", "admin@example.com", "password1", "rootPassword"));
+    verify(userHandler, never()).saveUser(any(User.class), eq(false));
+    verify(userHandler, never()).createUser(any(User.class), eq(true));
+    assertTrue(accountSetupService.mustSkipAccountSetup());
+  }
+
+  /**
+   * The save of the done state fails: the setup is reported as failed before
+   * any account is touched, and this node does not remember it as done, so
+   * that it keeps answering what the store says.
+   */
+  @Test
+  public void shouldReportTheSetupAsFailedWhenTheDoneStateCanNotBeStored() throws Exception {
+    PropertyManager.setProperty(AccountSetupService.ACCOUNT_SETUP_SKIP_PROPERTY, "");
+    PropertyManager.setProperty(PropertyManager.DEVELOPING, "");
+    when(settingService.getFromStore(any(Context.class),
+                                     any(Scope.class),
+                                     eq(AccountSetupService.ACCOUNT_SETUP_NODE))).thenReturn(null);
+    when(settingService.setIfAbsent(any(Context.class),
+                                    any(Scope.class),
+                                    eq(AccountSetupService.ACCOUNT_SETUP_NODE),
+                                    any(SettingValue.class))).thenThrow(new IllegalStateException("save failed"));
+
+    UserHandler userHandler = mock(UserHandler.class);
+    OrganizationService orgService = mockOrganizationService(userHandler);
+    AccountSetupService accountSetupService = new AccountSetupService(settingService, orgService);
+
+    AccountSetupFailedException failure = assertThrows(AccountSetupFailedException.class,
+                                                       () -> accountSetupService.createAccount("admin",
+                                                                                               "Admin",
+                                                                                               "Admin",
+                                                                                               "admin@example.com",
+                                                                                               "password1",
+                                                                                               "rootPassword"));
+    assertNotNull(failure.getCause());
+    verify(userHandler, never()).saveUser(any(User.class), eq(false));
+    verify(userHandler, never()).createUser(any(User.class), eq(true));
+    assertFalse(accountSetupService.mustSkipAccountSetup());
+    assertTrue(accountSetupService.isAccountSetupAllowed());
+  }
+
+  @Test
+  public void shouldNotRememberTheSkipWhenTheSetupCanNotBeRecorded() {
+    PropertyManager.setProperty(AccountSetupService.ACCOUNT_SETUP_SKIP_PROPERTY, "");
+    PropertyManager.setProperty(PropertyManager.DEVELOPING, "");
+    when(settingService.setIfAbsent(any(Context.class),
+                                    any(Scope.class),
+                                    eq(AccountSetupService.ACCOUNT_SETUP_NODE),
+                                    any(SettingValue.class))).thenThrow(new IllegalStateException("save failed"));
+    AccountSetupService accountSetupService = new AccountSetupService(settingService, organizationService);
+
+    assertThrows(AccountSetupFailedException.class, () -> accountSetupService.setSkipSetup(true));
+
+    assertFalse(accountSetupService.mustSkipAccountSetup());
+  }
+
+  @Test
+  public void shouldRememberTheSkipOnceTheSetupIsRecorded() {
+    PropertyManager.setProperty(AccountSetupService.ACCOUNT_SETUP_SKIP_PROPERTY, "");
+    PropertyManager.setProperty(PropertyManager.DEVELOPING, "");
+    when(settingService.setIfAbsent(any(Context.class),
+                                    any(Scope.class),
+                                    eq(AccountSetupService.ACCOUNT_SETUP_NODE),
+                                    any(SettingValue.class))).thenReturn(true);
+    AccountSetupService accountSetupService = new AccountSetupService(settingService, organizationService);
+
+    accountSetupService.setSkipSetup(true);
+
+    assertTrue(accountSetupService.mustSkipAccountSetup());
+  }
+
+  /**
+   * A step that fails once the done state is stored is reported, and the setup
+   * is not offered again: an administrator completes the accounts.
+   */
+  @Test
+  public void shouldReportAFailedStepOnceTheSetupIsRecorded() throws Exception {
+    PropertyManager.setProperty(AccountSetupService.ACCOUNT_SETUP_SKIP_PROPERTY, "");
+    PropertyManager.setProperty(PropertyManager.DEVELOPING, "");
+    stubStore(new AtomicBoolean(false));
+    UserHandler userHandler = mock(UserHandler.class);
+    OrganizationService orgService = mockOrganizationService(userHandler);
+    doThrow(new IllegalStateException("create failed")).when(userHandler).createUser(any(User.class), eq(true));
+
+    AccountSetupService accountSetupService = new AccountSetupService(settingService, orgService);
+
+    assertThrows(AccountSetupFailedException.class,
+                 () -> accountSetupService.createAccount("admin", "Admin", "Admin", "admin@example.com", "password1", "rootPassword"));
+    verify(settingService).setIfAbsent(any(Context.class),
+                                       any(Scope.class),
+                                       eq(AccountSetupService.ACCOUNT_SETUP_NODE),
+                                       any(SettingValue.class));
+    assertTrue(accountSetupService.mustSkipAccountSetup());
+    assertFalse(accountSetupService.isAccountSetupAllowed());
+  }
+
+  /**
+   * A store shared by the nodes: the read answers what is stored, and the
+   * record is stored once, which the unique key of the setting gives where its
+   * scope has a row.
+   */
+  private void stubStore(AtomicBoolean stored) {
+    when(settingService.getFromStore(any(Context.class),
+                                     any(Scope.class),
+                                     eq(AccountSetupService.ACCOUNT_SETUP_NODE))).thenAnswer(i -> stored.get() ? new SettingValue("true")
+                                                                                                               : null);
+    when(settingService.setIfAbsent(any(Context.class),
+                                    any(Scope.class),
+                                    eq(AccountSetupService.ACCOUNT_SETUP_NODE),
+                                    any(SettingValue.class))).thenAnswer(i -> stored.compareAndSet(false, true));
+  }
+
+  private OrganizationService mockOrganizationService(UserHandler userHandler) throws Exception {
+    OrganizationService orgService = mock(OrganizationService.class,
+                                          withSettings().extraInterfaces(ComponentRequestLifecycle.class));
+    lenient().when(orgService.getUserHandler()).thenReturn(userHandler);
+    lenient().when(orgService.getGroupHandler()).thenReturn(mock(GroupHandler.class));
+    lenient().when(orgService.getMembershipHandler()).thenReturn(mock(MembershipHandler.class));
+    lenient().when(orgService.getMembershipTypeHandler()).thenReturn(mock(MembershipTypeHandler.class));
+    lenient().when(userHandler.findUserByName("root")).thenReturn(new UserImpl("root"));
+    lenient().when(userHandler.createUserInstance(any(String.class))).thenAnswer(i -> new UserImpl(i.getArgument(0)));
+    return orgService;
   }
 }
