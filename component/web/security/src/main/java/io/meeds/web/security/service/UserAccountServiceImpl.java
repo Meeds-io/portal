@@ -29,6 +29,7 @@ import java.util.Objects;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import org.exoplatform.commons.ObjectAlreadyExistsException;
@@ -62,6 +63,7 @@ import org.exoplatform.services.organization.idm.cache.CacheableUserProfileHandl
 import org.exoplatform.services.resources.LocaleConfig;
 import org.exoplatform.services.resources.LocaleConfigService;
 import org.exoplatform.web.login.recovery.PasswordRecoveryService;
+import org.exoplatform.web.security.security.CookieTokenService;
 
 @Service
 public class UserAccountServiceImpl implements UserAccountService {
@@ -126,6 +128,12 @@ public class UserAccountServiceImpl implements UserAccountService {
 
   @Autowired
   private PasswordRecoveryService passwordRecoveryService;
+
+  // the token service of the remember-me tokens, not one of the services
+  // extending it: the three share one store, told apart by the token type
+  @Autowired
+  @Qualifier("org.exoplatform.web.security.security.CookieTokenService")
+  private CookieTokenService      cookieTokenService;
 
   @Override
   public void confirmSession(String username, String otpCode) throws IllegalAccessException {
@@ -200,8 +208,15 @@ public class UserAccountServiceImpl implements UserAccountService {
     if (!StringUtils.equals(user.getFirstName(), account.getFirstName())) {
       validate(UserRestResourcesV1.FIRSTNAME_VALIDATOR, FIRSTNAME_PREFIX, validationLocale, account.getFirstName());
     }
-    if (!StringUtils.equals(user.getEmail(), account.getEmail()) && isEmailUsedQuietly(account.getEmail())) {
-      throw new IllegalArgumentException(EMAIL_ALREADY_EXISTS);
+    if (!StringUtils.equals(user.getEmail(), account.getEmail())) {
+      // An account of a directory keeps the email of its directory, which
+      // would overwrite this one at the next synchronization
+      if (!user.isInternalStore()) {
+        throw new IllegalArgumentException(EMAIL_EXTERNAL_STORE);
+      }
+      if (isEmailUsedQuietly(account.getEmail())) {
+        throw new IllegalArgumentException(EMAIL_ALREADY_EXISTS);
+      }
     }
     String language = checkLanguage(username, account.getLanguage());
     boolean enabled = account.isEnabled();
@@ -553,7 +568,15 @@ public class UserAccountServiceImpl implements UserAccountService {
     }
   }
 
+  /**
+   * Writes the names and the email an edit changes. When the email changes,
+   * the links and tokens that the former mailbox could use end, whether or
+   * not the store reports the write as done: it commits around its listeners,
+   * so a failure they raise may follow a stored email.
+   */
   private void writeFields(String username, UserAccount account) {
+    String storedUsername = username;
+    boolean emailChanged = false;
     try {
       User user = findUser(username);
       if (user == null || (StringUtils.equals(account.getEmail(), user.getEmail())
@@ -561,6 +584,10 @@ public class UserAccountServiceImpl implements UserAccountService {
                            && StringUtils.equals(account.getFirstName(), user.getFirstName()))) {
         return;
       }
+      // The login as stored: the tokens are kept under it, whatever the
+      // spelling the edit was sent for
+      storedUsername = user.getUserName();
+      emailChanged = !StringUtils.equals(account.getEmail(), user.getEmail());
       user.setEmail(account.getEmail());
       user.setFirstName(account.getFirstName());
       user.setLastName(account.getLastName());
@@ -568,6 +595,28 @@ public class UserAccountServiceImpl implements UserAccountService {
       organizationService.getUserHandler().saveUser(user, true);
     } catch (Exception e) {
       LOG.warn("The names and email of the account {} could not be stored", username, e);
+    }
+    if (emailChanged) {
+      endLinksOfFormerEmail(storedUsername);
+    }
+  }
+
+  /**
+   * Deletes the password reset links and the onboarding links of the account,
+   * and its remember-me tokens, as the account's own email change does: each
+   * deletion that fails is logged and does not stop the others nor the update.
+   */
+  private void endLinksOfFormerEmail(String username) {
+    deleteTokens(username, CookieTokenService.FORGOT_PASSWORD_TOKEN, "password reset links");
+    deleteTokens(username, CookieTokenService.ONBOARD_TOKEN, "onboarding links");
+    deleteTokens(username, CookieTokenService.REMEMBER_ME_TOKEN, "remember-me tokens");
+  }
+
+  private void deleteTokens(String username, String tokenType, String description) {
+    try {
+      cookieTokenService.deleteTokensByUsernameAndType(username, tokenType);
+    } catch (Exception e) {
+      LOG.warn("The {} of user {} could not be deleted after the email change", description, username, e);
     }
   }
 
