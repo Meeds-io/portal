@@ -134,10 +134,16 @@ public class AccountSetup extends HttpServlet {
 
   /**
    * Answers that the setup could not be completed, with no sign-in and no
-   * redirect. The service has logged the cause.
+   * redirect. The service has logged the cause. A write error of the answer is
+   * logged and stays here: its callers write nothing more to the response.
    */
-  private void sendSetupFailure(HttpServletResponse response) throws IOException {
-    response.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "The account setup could not be completed");
+  private void sendSetupFailure(HttpServletResponse response) {
+    try {
+      response.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "The account setup could not be completed");
+    } catch (IOException e) {
+      LOG.warn("The account setup failure could not be answered to the client: {}", e.getClass().getSimpleName());
+      LOG.debug("Account setup failure answer error", e);
+    }
   }
 
 }
