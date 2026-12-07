@@ -346,16 +346,6 @@ public interface BrandingService {
   }
 
   /**
-   * @param dark true for the dark version
-   * @return the mail palette of the theme in use's version (role to colour,
-   *         see {@link MailDocumentShell}), its logo path and whether that
-   *         logo is an SVG; the built-in light palette by default
-   */
-  default Map<String, String> getMailPalette(boolean dark) {
-    return MailDocumentShell.LIGHT_DEFAULTS;
-  }
-
-  /**
    * Compiles the shipped theme template with the values of one version.
    *
    * @param values effective values by theme variable, the template's own

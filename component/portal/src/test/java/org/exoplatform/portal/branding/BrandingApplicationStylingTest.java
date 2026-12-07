@@ -554,52 +554,6 @@ public class BrandingApplicationStylingTest {
   }
 
   @Test
-  public void shouldGiveMailsThePaletteOfEachVersionCachedPerStamp() throws Exception {
-    SettingService settingService = mock(SettingService.class);
-    BrandingServiceImpl brandingService = newBrandingService(settingService, mock(ConfigurationManager.class), defaultInitParams());
-    assertEquals("before the theme services, the built-in light palette",
-                 "#FFFFFF",
-                 brandingService.getMailPalette(true).get(org.exoplatform.portal.branding.MailDocumentShell.SURFACE));
-
-    io.meeds.portal.theme.service.ThemeService themeService = mock(io.meeds.portal.theme.service.ThemeService.class);
-    brandingService.setThemeService(themeService);
-    io.meeds.portal.theme.model.ResolvedTheme resolved =
-                                                        io.meeds.portal.theme.util.ThemeValueResolver.resolve(Map.of("appBackgroundColor",
-                                                                                                                       "#FFFFFF",
-                                                                                                                       "primaryColor",
-                                                                                                                       "#3F8487"),
-                                                                                                                Map.of("primaryColor",
-                                                                                                                       "#AA3300",
-                                                                                                                       "pageBackgroundColor",
-                                                                                                                       "#FAFAFA"),
-                                                                                                                Map.of());
-    when(themeService.resolve((io.meeds.portal.theme.model.Theme) null)).thenReturn(resolved);
-    when(themeService.getState()).thenReturn(new io.meeds.portal.theme.model.BrandingState(3, true, null, 7L, null, null, null, null, null, null, null, 0));
-    byte[] svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"/>".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-    when(themeService.readImage(7L)).thenReturn(new io.meeds.portal.theme.model.ImageBytes(svg, "image/svg+xml", 0));
-    when(themeService.getEffectiveDarkLogoFileId()).thenReturn(7L);
-    io.meeds.portal.theme.ThemeReadiness.setReady();
-    try {
-      Map<String, String> dark = brandingService.getMailPalette(true);
-      assertEquals("#1E2328", dark.get(org.exoplatform.portal.branding.MailDocumentShell.SURFACE));
-      assertEquals("#E6E9EB", dark.get(org.exoplatform.portal.branding.MailDocumentShell.TEXT));
-      assertEquals("true", dark.get(org.exoplatform.portal.branding.MailDocumentShell.LOGO_IS_SVG));
-      Map<String, String> light = brandingService.getMailPalette(false);
-      assertEquals("#FFFFFF", light.get(org.exoplatform.portal.branding.MailDocumentShell.SURFACE));
-      assertEquals("the theme's own values reach the palette", "#AA3300", light.get(org.exoplatform.portal.branding.MailDocumentShell.PRIMARY));
-      assertEquals("#FAFAFA", light.get(org.exoplatform.portal.branding.MailDocumentShell.BACKGROUND));
-      assertEquals(resolved.getLight().get("primaryTextColor"), light.get(org.exoplatform.portal.branding.MailDocumentShell.LINK));
-      verify(themeService, times(1)).resolve((io.meeds.portal.theme.model.Theme) null);
-      // a new stamp: computed again
-      when(themeService.getState()).thenReturn(new io.meeds.portal.theme.model.BrandingState(4, true, null, 7L, null, null, null, null, null, null, null, 0));
-      brandingService.getMailPalette(true);
-      verify(themeService, times(2)).resolve((io.meeds.portal.theme.model.Theme) null);
-    } finally {
-      io.meeds.portal.theme.ThemeReadiness.reset();
-    }
-  }
-
-  @Test
   public void shouldLayerEachImageFileBeforeItsGradient() {
     Map<String, String> values = BrandingServiceImpl.withImageUrls(Map.of("sideBarBackgroundImage",
                                                                           "linear-gradient(#fff, #000)",

@@ -86,9 +86,7 @@ import org.exoplatform.services.log.Log;
 
 import io.meeds.portal.theme.ThemeReadiness;
 import io.meeds.portal.theme.constant.ThemeVariables;
-import io.meeds.portal.theme.model.BrandingState;
 import io.meeds.portal.theme.model.ImageBytes;
-import io.meeds.portal.theme.model.MailPalettes;
 import io.meeds.portal.theme.model.ResolvedThemeInUse;
 import io.meeds.portal.theme.model.ResolvedTheme;
 import io.meeds.portal.theme.model.Theme;
@@ -409,8 +407,6 @@ public class BrandingServiceImpl implements BrandingService, Startable {
   private Map<String, String>  templateDefaults                   = null;
 
   private ThemeService         themeService                       = null;
-
-  private final AtomicReference<MailPalettes> mailPalettes        = new AtomicReference<>();
 
   /** The theme in use resolved at one stamp: every page getter reads it, none resolves it again. */
   private final AtomicReference<ResolvedThemeInUse> resolvedThemeInUse = new AtomicReference<>();
@@ -1715,69 +1711,6 @@ public class BrandingServiceImpl implements BrandingService, Startable {
 
 
   @Override
-  public Map<String, String> getMailPalette(boolean dark) {
-    ThemeService service = getThemeService();
-    if (service == null) {
-      // before the theme services: the built-in light palette, never cached
-      Map<String, String> palette = new HashMap<>(MailDocumentShell.LIGHT_DEFAULTS);
-      putIfNotNull(palette, MailDocumentShell.LOGO_PATH, getLogoPath());
-      putIfNotNull(palette, MailDocumentShell.COMPANY_NAME, getCompanyName());
-      return palette;
-    }
-    long stamp = getLastUpdatedTime();
-    MailPalettes palettes = mailPalettes.get();
-    if (palettes == null || palettes.stamp() != stamp) {
-      ResolvedTheme resolved = getResolvedThemeInUse(service);
-      palettes = new MailPalettes(stamp, mailPalette(service, resolved.getLight(), false), mailPalette(service, resolved.getDark(), true));
-      mailPalettes.set(palettes);
-    }
-    return dark ? palettes.dark() : palettes.light();
-  }
-
-  private Map<String, String> mailPalette(ThemeService service, Map<String, String> values, boolean dark) {
-    Map<String, String> defaults = dark ? Map.of(MailDocumentShell.BACKGROUND,
-                                                 io.meeds.portal.theme.util.ThemeColorCalculator.DARK_PAGE_BACKGROUND,
-                                                 MailDocumentShell.SURFACE,
-                                                 io.meeds.portal.theme.util.ThemeColorCalculator.DARK_APP_BACKGROUND,
-                                                 MailDocumentShell.TEXT,
-                                                 io.meeds.portal.theme.util.ThemeColorCalculator.DARK_NEUTRAL,
-                                                 MailDocumentShell.SECONDARY_TEXT,
-                                                 io.meeds.portal.theme.util.ThemeColorCalculator.DARK_GREY,
-                                                 MailDocumentShell.BORDER,
-                                                 "#3A4148") :
-                                        MailDocumentShell.LIGHT_DEFAULTS;
-    Map<String, String> palette = new HashMap<>(defaults);
-    putColor(palette, MailDocumentShell.BACKGROUND, values.get("pageBackgroundColor"));
-    putColor(palette, MailDocumentShell.SURFACE, values.get("appBackgroundColor"));
-    putColor(palette, MailDocumentShell.TEXT, values.getOrDefault("appTextColor", values.get("textColor")));
-    putColor(palette, MailDocumentShell.SECONDARY_TEXT, values.get("appTextSubtitleColor"));
-    putColor(palette, MailDocumentShell.LINK, values.get(ThemeValueResolver.PRIMARY_TEXT_COLOR));
-    putColor(palette, MailDocumentShell.PRIMARY, values.get("primaryColor"));
-    putColor(palette, MailDocumentShell.BORDER, values.get("appBorderColor"));
-    BrandingState state = service.getState();
-    Long logoId = dark ? service.getEffectiveDarkLogoFileId() : state.getLogoFileId();
-    putIfNotNull(palette, MailDocumentShell.LOGO_PATH, dark ? getDarkLogoPath() : getLogoPath());
-    ImageBytes logo = logoId == null ? null : service.readImage(logoId);
-    // most mail clients show no SVG: the header writes the company name instead
-    palette.put(MailDocumentShell.LOGO_IS_SVG, String.valueOf(logo != null && BrandingImageValidator.SVG.equals(logo.type())));
-    putIfNotNull(palette, MailDocumentShell.COMPANY_NAME, getCompanyName());
-    return Collections.unmodifiableMap(palette);
-  }
-
-  private static void putColor(Map<String, String> palette, String role, String value) {
-    // an opaque hex only: a palette colour is written inline in every mail
-    if (value != null && value.matches("#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})")) {
-      palette.put(role, value);
-    }
-  }
-
-  private static void putIfNotNull(Map<String, String> map, String key, String value) {
-    if (value != null) {
-      map.put(key, value);
-    }
-  }
-
-  @Override
   public String compileThemeStyle(Map<String, String> values) {
     try {
       return compileThemeCSS(toCompiledValues(values));
@@ -2491,8 +2424,8 @@ public class BrandingServiceImpl implements BrandingService, Startable {
                                    resolved.getDark().get(ThemeValueResolver.DRAWER_COMMENT_BUBBLE));
     String lightOwn = pageDeclarations(withImageUrls(resolved.getLight(), themeId, false)) + COMMENT_DEFAULTS_LIGHT;
     Map<String, String> darkPage = withImageUrls(resolved.getDark(), themeId, true);
-    // no page colour set or configured: the dark page default of the note, below the dark application surface, as
-    // the mails use it; in light the skin keeps its own default
+    // no page colour set or configured: the dark page default of the note, below the dark application surface; in
+    // light the skin keeps its own default
     if (StringUtils.isBlank(darkPage.get(ThemeVariables.PAGE_BACKGROUND_COLOR))) {
       darkPage.put(ThemeVariables.PAGE_BACKGROUND_COLOR, ThemeColorCalculator.DARK_PAGE_BACKGROUND);
     }

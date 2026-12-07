@@ -38,7 +38,7 @@ import io.meeds.portal.theme.service.ThemeService;
 import jakarta.servlet.http.HttpServletRequest;
 
 /**
- * The display mode string every page shell and mail keys on.
+ * The display mode string every page shell keys on.
  */
 public class BrandingUtilsTest {
 

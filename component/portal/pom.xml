@@ -131,7 +131,6 @@
             <include>io/meeds/portal/theme/**/*Test.java</include>
             <include>org/exoplatform/portal/branding/BrandingThemeRestTest.java</include>
             <include>org/exoplatform/portal/branding/BrandingUtilsTest.java</include>
-            <include>org/exoplatform/portal/branding/MailDocumentShellTest.java</include>
           </includes>
         </configuration>
       </plugin>
