@@ -18,6 +18,9 @@
  */
 package org.exoplatform.account.setup.web;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -28,7 +31,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
+import java.util.List;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.gatein.wci.ServletContainer;
 import org.gatein.wci.ServletContainerFactory;
 import org.gatein.wci.authentication.AuthenticationException;
@@ -37,14 +45,18 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.MockedStatic;
+import org.slf4j.LoggerFactory;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import org.exoplatform.account.setup.exception.AccountSetupFailedException;
 import org.exoplatform.container.PortalContainer;
 
 public class AccountSetupTest {
+
+  private static final String                   WRITE_ERROR_DETAIL = "write-error-detail";
 
   private MockedStatic<PortalContainer>         portalContainer;
 
@@ -59,6 +71,12 @@ public class AccountSetupTest {
   private HttpServletResponse                   response;
 
   private AccountSetup                          servlet;
+
+  private Logger                                logger;
+
+  private Level                                 previousLevel;
+
+  private ListAppender<ILoggingEvent>           appender;
 
   @Before
   public void setUp() {
@@ -75,10 +93,18 @@ public class AccountSetupTest {
     response = mock(HttpServletResponse.class);
     when(request.getParameter("setupbutton")).thenReturn("setup");
     servlet = new AccountSetup();
+    logger = (Logger) LoggerFactory.getLogger(AccountSetup.class.getName());
+    previousLevel = logger.getLevel();
+    logger.setLevel(Level.DEBUG);
+    appender = new ListAppender<>();
+    appender.start();
+    logger.addAppender(appender);
   }
 
   @After
   public void tearDown() {
+    logger.detachAppender(appender);
+    logger.setLevel(previousLevel);
     portalContainer.close();
     servletContainerFactory.close();
   }
@@ -197,6 +223,81 @@ public class AccountSetupTest {
     servlet.doGet(request, response);
 
     verify(response).sendRedirect("/portal");
+  }
+
+  @Test
+  public void answersAnErrorWithoutSignInWhenTheSetupFails() throws Exception {
+    when(request.getParameter("username")).thenReturn("admin");
+    when(request.getParameter("password")).thenReturn("password1");
+    when(accountSetupService.mustSkipAccountSetup()).thenReturn(false);
+    when(accountSetupService.createAccount(any(), any(), any(), any(), any(), any()))
+        .thenThrow(new AccountSetupFailedException("not recorded"));
+
+    servlet.doGet(request, response);
+
+    servletContainerFactory.verify(ServletContainerFactory::getServletContainer, never());
+    verify(response).sendError(eq(HttpServletResponse.SC_INTERNAL_SERVER_ERROR), any(String.class));
+    verify(response, never()).sendRedirect(any(String.class));
+  }
+
+  @Test
+  public void answersAnErrorWhenTheSkipButtonCanNotRecordTheSetup() throws Exception {
+    when(request.getParameter("setupbutton")).thenReturn("skipform");
+    doThrow(new AccountSetupFailedException("not recorded")).when(accountSetupService).setSkipSetup(true);
+
+    servlet.doGet(request, response);
+
+    verify(response).sendError(eq(HttpServletResponse.SC_INTERNAL_SERVER_ERROR), any(String.class));
+    verify(response, never()).sendRedirect(any(String.class));
+  }
+
+  @Test
+  public void returnsAndLogsWhenTheAnswerToAFailedSetupCanNotBeWritten() throws Exception {
+    when(request.getParameter("username")).thenReturn("admin");
+    when(request.getParameter("password")).thenReturn("password1");
+    when(accountSetupService.mustSkipAccountSetup()).thenReturn(false);
+    when(accountSetupService.createAccount(any(), any(), any(), any(), any(), any()))
+        .thenThrow(new AccountSetupFailedException("not recorded"));
+    doThrow(new IOException(WRITE_ERROR_DETAIL)).when(response)
+                                                .sendError(eq(HttpServletResponse.SC_INTERNAL_SERVER_ERROR), any(String.class));
+
+    servlet.doGet(request, response);
+
+    assertTheFailedAnswerIsLoggedAndNothingElseIsWritten();
+    servletContainerFactory.verify(ServletContainerFactory::getServletContainer, never());
+  }
+
+  @Test
+  public void returnsAndLogsWhenTheAnswerToAFailedSkipCanNotBeWritten() throws Exception {
+    when(request.getParameter("setupbutton")).thenReturn("skipform");
+    doThrow(new AccountSetupFailedException("not recorded")).when(accountSetupService).setSkipSetup(true);
+    doThrow(new IOException(WRITE_ERROR_DETAIL)).when(response)
+                                                .sendError(eq(HttpServletResponse.SC_INTERNAL_SERVER_ERROR), any(String.class));
+
+    servlet.doGet(request, response);
+
+    assertTheFailedAnswerIsLoggedAndNothingElseIsWritten();
+  }
+
+  /**
+   * The servlet method returned normally, since the caller of the test did not
+   * see an exception. The answer was attempted once, no redirect followed it,
+   * and the write error is logged at WARN without its message, which stays on
+   * the DEBUG entry that holds the exception.
+   */
+  private void assertTheFailedAnswerIsLoggedAndNothingElseIsWritten() throws IOException {
+    verify(response).sendError(eq(HttpServletResponse.SC_INTERNAL_SERVER_ERROR), any(String.class));
+    verify(response, never()).sendRedirect(any(String.class));
+    List<String> answerFailures = appender.list.stream()
+                                            .filter(e -> e.getLevel() == Level.WARN)
+                                            .map(ILoggingEvent::getFormattedMessage)
+                                            .filter(message -> message.contains("could not be answered"))
+                                            .toList();
+    assertEquals(1, answerFailures.size());
+    assertFalse(answerFailures.get(0).contains(WRITE_ERROR_DETAIL));
+    assertTrue(appender.list.stream()
+                            .anyMatch(e -> e.getLevel() == Level.DEBUG && e.getThrowableProxy() != null
+                                           && WRITE_ERROR_DETAIL.equals(e.getThrowableProxy().getMessage())));
   }
 
   private void stubCreatedAccount() {
