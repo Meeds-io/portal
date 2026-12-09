@@ -319,8 +319,8 @@ public class PasswordRecoveryServiceImpl implements PasswordRecoveryService {
       UserHandler uHandler = orgService.getUserHandler();
       String senderFullName = uHandler.findUserByName(sender).getDisplayName();
       emailBody = buildExternalEmailBody(senderFullName, space, redirectUrl.toString(), bundle);
-      emailSubject = bundle.getString("external.email.subject") + " " + (space != null ? space : "")
-          + " " + bundle.getString("external.email.on") + " " + brandingService.getCompanyName();
+      emailSubject = text(bundle, "external.email.invitation.subject") + " " + (space != null ? space : "")
+          + " " + text(bundle, "external.email.on") + " " + brandingService.getCompanyName();
     } else {
       emailBody = buildOnboardingEmailBody(null, bundle, redirectUrl.toString());
       emailSubject = bundle.getString("onboarding.email.header") + " " + brandingService.getCompanyName();
@@ -587,6 +587,21 @@ public class PasswordRecoveryServiceImpl implements PasswordRecoveryService {
   }
 
   private static final Pattern PATTERN = Pattern.compile("&\\{([a-zA-Z0-9\\.]+)\\}");
+
+  /**
+   * @param bundle the email's resource bundle
+   * @param key the label's key
+   * @return the bundle's text for the key, or the key itself when the bundle
+   *         holds none, as the email template shows a missing key, so that a
+   *         label missing from the bundle never prevents sending the email
+   */
+  private static String text(ResourceBundle bundle, String key) {
+    try {
+      return bundle.getString(key);
+    } catch (MissingResourceException e) {
+      return key;
+    }
+  }
 
   private void resolveLanguage(StringBuffer sb, String input, ResourceBundle bundle) {
     Matcher matcher = PATTERN.matcher(input);
