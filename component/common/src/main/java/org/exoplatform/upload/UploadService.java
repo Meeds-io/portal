@@ -408,9 +408,22 @@ public class UploadService {
    * Receives the file of a multipart request into a registered resource: ties
    * the upload id to the request's HTTP session for cleanup, applies the size
    * limit, streams the file to disk and runs the {@link UploadFileValidator}s.
+   * <p>
+   * The request length is read as a long ({@link HttpServletRequest#getContentLengthLong()}):
+   * the int {@link HttpServletRequest#getContentLength()} is -1 above 2 GiB, as
+   * it is when the length is unknown. A request that exceeds the limit of the
+   * upload, whatever its length, ends in {@link UploadResource#FAILED_STATUS}
+   * with no file written. A request whose body outgrows the limit while it is
+   * read, whatever length it declared, is cut off there by the parser, which
+   * removes what it wrote, and refused. A request without a length cannot be
+   * received, with a limit or without: its body would be streamed to disk
+   * unchecked and never reported complete, so it is refused before any byte is
+   * read.
    *
    * @param upResource the registered resource
    * @param request the request carrying one multipart file
+   * @throws FileUploadSizeException when the request length is unknown, or its
+   *           body exceeds the limit while it is read
    * @throws FileUploadException when the request carries other than one file,
    *           or a validator refuses the file
    */
@@ -418,8 +431,14 @@ public class UploadService {
     String uploadId = upResource.getUploadId();
     putToStackInSession(request.getSession(true), uploadId);
 
-    double requestContentLength = request.getContentLength();
+    long requestContentLength = request.getContentLengthLong();
     upResource.setEstimatedSize(requestContentLength);
+    if (requestContentLength < 0) {
+      removeRefusedUpload(upResource);
+      throw new FileUploadSizeException("Content-Length is required for an upload",
+                                        getLimitInBytes(upResource),
+                                        requestContentLength);
+    }
     if (isLimited(upResource, requestContentLength)) {
       upResource.setStatus(UploadResource.FAILED_STATUS);
       return;
@@ -431,7 +450,15 @@ public class UploadService {
     }
 
     AtomicLong receivedLength = new AtomicLong(-1);
-    DiskFileItem fileItem = getFileItem(request, upResource, receivedLength);
+    DiskFileItem fileItem;
+    try {
+      fileItem = getFileItem(request, upResource, receivedLength);
+    } catch (FileUploadSizeException e) {
+      // the parser has deleted the file it had written
+      upResource.setStatus(UploadResource.FAILED_STATUS);
+      removeRefusedUpload(upResource);
+      throw e;
+    }
     upResource.setFileName(fileItem.getName());
     upResource.setMimeType(fileItem.getContentType());
     applyMimeTypeUploadPlugins(upResource, fileItem.getName());
@@ -445,10 +472,9 @@ public class UploadService {
    * {@link UploadFileValidator}s on the staged file, and only then moves it to
    * the store location and reports the resource uploaded. The resource stays
    * in {@link UploadResource#UPLOADING_STATUS}, with its received size below
-   * the estimated one (when the request length is known as an int, which
-   * {@link HttpServletRequest#getContentLength()} no longer reports above
-   * 2 GiB), until every check has passed; a refused upload ends in
-   * {@link UploadResource#FAILED_STATUS} with no file left.
+   * the estimated one (the request length), until every check has passed; a
+   * refused upload ends in {@link UploadResource#FAILED_STATUS} with no file
+   * left.
    *
    * @param upResource the registered resource
    * @param fileItem the parsed file
@@ -929,6 +955,19 @@ public class UploadService {
     return limit;
   }
 
+  /**
+   * Returns the limit that applies to the resource's upload, in bytes, as
+   * {@link #isLimited(UploadResource, double)} compares it with a request
+   * length.
+   *
+   * @param upResource the resource
+   * @return the limit in bytes, 0 when the upload is unlimited
+   */
+  private long getLimitInBytes(UploadResource upResource) {
+    UploadLimit limit = getLimitForResource(upResource);
+    return limit.getLimit() > 0 ? (long) limit.getLimit() * limit.division : 0;
+  }
+
   private DiskFileItem getFileItem(HttpServletRequest request,
                                    UploadResource upResource,
                                    AtomicLong receivedLength) throws FileUploadException {
@@ -941,6 +980,12 @@ public class UploadService {
     // Create a new file upload handler
     JakartaServletDiskFileUpload servletUpload = new JakartaServletDiskFileUpload(factory);
     servletUpload.setHeaderCharset(StandardCharsets.UTF_8);
+    // The request length is the client's claim: the parser bounds the bytes it
+    // reads, whatever the request declared
+    long maxRequestSize = getLimitInBytes(upResource);
+    if (maxRequestSize > 0) {
+      servletUpload.setMaxSize(maxRequestSize);
+    }
     ProgressListener listener = (bytesRead, contentLength, items) -> {
       if (bytesRead == contentLength) {
         // the resource is reported uploaded by completeUpload, once its checks passed
@@ -952,11 +997,32 @@ public class UploadService {
     servletUpload.setProgressListener(listener);
     List<DiskFileItem> fileItems = servletUpload.parseRequest(request);
     if (fileItems == null || fileItems.size() != 1 || fileItems.get(0).isFormField()) {
+      deleteParsedItems(fileItems);
       removeRefusedUpload(upResource);
       throw new FileUploadException("You can upload 1 file per request");
     }
     DiskFileItem fileItem = fileItems.get(0);
     return fileItem;
+  }
+
+  /**
+   * Deletes the temporary file of every part the parser stored, for a request
+   * that is refused once it is parsed. A failure to delete one is logged at
+   * debug level and does not stop the others.
+   *
+   * @param fileItems the parsed parts, may be null
+   */
+  private void deleteParsedItems(List<DiskFileItem> fileItems) {
+    if (fileItems == null) {
+      return;
+    }
+    for (DiskFileItem fileItem : fileItems) {
+      try {
+        fileItem.delete();
+      } catch (IOException | RuntimeException e) {
+        log.debug("Unable to delete the temporary file of a refused upload part {}", fileItem.getFieldName(), e);
+      }
+    }
   }
 
   private void writeFile(Path target, DiskFileItem diskFileItem, String uploadId) {
