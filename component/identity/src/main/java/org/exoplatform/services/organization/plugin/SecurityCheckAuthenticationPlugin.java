@@ -44,4 +44,21 @@ public abstract class SecurityCheckAuthenticationPlugin extends BaseComponentPlu
    * @param userName Target username
    */
   public abstract void onCheckSuccess(String userName);
+
+  /**
+   * Invoked when the login ends with neither {@link #onCheckFail(String)} nor
+   * {@link #onCheckSuccess(String)} after {@link #doCheck(User)} of this plugin
+   * passed: the check of a later plugin refused the login, the check of the
+   * password ended with an error, or the {@link #onCheckSuccess(String)} or
+   * {@link #onCheckFail(String)} of an earlier plugin threw before this plugin
+   * was told the result. Nothing is known of the password: a plugin
+   * that holds a resource from {@link #doCheck(User)} until the result is
+   * reported releases it here. Called on the thread of {@link #doCheck(User)}.
+   * Does nothing by default.
+   *
+   * @param userName Target username, as given to the login
+   */
+  public void onCheckAborted(String userName) {
+    // Nothing held by default
+  }
 }

@@ -163,12 +163,16 @@ public class OrganizationAuthenticatorImpl implements Authenticator
            password = new String(encrypter.encrypt(password.getBytes()));
   
         begin(orgService);
+        String checkedUserName = username;
+        // The plugins whose check passed and which are not told the result yet
+        List<SecurityCheckAuthenticationPlugin> unreportedChecks = new ArrayList<>();
         try
         {
            UserHandler userHandler = orgService.getUserHandler();
            if (userHandler.findUserByName(username)!=null) {
               for (SecurityCheckAuthenticationPlugin plugin : getSecurityCheckPlugins()) {
                 plugin.doCheck(userHandler.findUserByName(username));
+                unreportedChecks.add(plugin);
               }
            }
 
@@ -198,17 +202,17 @@ public class OrganizationAuthenticatorImpl implements Authenticator
               }
            }
 
+           // Every plugin is told the result, whatever its position
            for (SecurityCheckAuthenticationPlugin plugin : getSecurityCheckPlugins()) {
-              if (!success) {
-                 if (username != null) {
-                    plugin.onCheckFail(username);
-                    throw new LoginException("Login failed for " + username.replace("\n", " ").replace("\r", " "));
-                 } else {
-                    throw new LoginException("Login failed for " + username);
-                 }
-              } else {
+              unreportedChecks.remove(plugin);
+              if (success) {
                  plugin.onCheckSuccess(username);
+              } else {
+                 plugin.onCheckFail(username);
               }
+           }
+           if (!success && !getSecurityCheckPlugins().isEmpty()) {
+              throw new LoginException("Login failed for " + username.replace("\n", " ").replace("\r", " "));
            }
         }
         catch (DisabledUserException e)
@@ -230,6 +234,7 @@ public class OrganizationAuthenticatorImpl implements Authenticator
         }
         finally
         {
+           abortChecks(unreportedChecks, checkedUserName);
            end(orgService);
         }
       }
@@ -241,6 +246,26 @@ public class OrganizationAuthenticatorImpl implements Authenticator
       listenerService.broadcast(OrganizationService.USER_AUTHENTICATED_EVENT, orgService, username);
 
       return username;
+   }
+
+   /**
+    * Tells the plugins whose check passed that the login ends with no result told to them.
+    * The error of one plugin neither stops the others nor replaces the outcome
+    * of the login.
+    */
+   private void abortChecks(List<SecurityCheckAuthenticationPlugin> unreportedChecks, String userName)
+   {
+      for (SecurityCheckAuthenticationPlugin plugin : unreportedChecks)
+      {
+         try
+         {
+            plugin.onCheckAborted(userName);
+         }
+         catch (RuntimeException e)
+         {
+            LOG.warn("Error while ending the check of plugin {} for a login without result", plugin.getClass(), e);
+         }
+      }
    }
 
    public void addAuthenticatorPlugin(AuthenticatorPlugin plugin) {
