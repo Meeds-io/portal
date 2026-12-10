@@ -75,6 +75,13 @@ public interface UserAccountService {
   String EMAIL_ALREADY_EXISTS               = "EMAIL:ALREADY_EXISTS";
 
   /**
+   * Code of a new email for an account synchronized from a directory (LDAP,
+   * AD), whose email is changed in the directory only: answered as 400,
+   * nothing is written
+   */
+  String EMAIL_EXTERNAL_STORE               = "EMAIL:EXTERNAL_STORE";
+
+  /**
    * Code answered as 500 when nothing was created: the store refused the
    * insert, or the read-back found no account of this request
    */
@@ -186,6 +193,10 @@ public interface UserAccountService {
    * internal-store account's new password is then proven to authenticate.
    * The other writes follow; they are then read back in a new transaction.
    * A first or last name equal to the stored one is not validated again.
+   * When the email changes, the account's password reset links, onboarding
+   * links and remember-me tokens end, so that the former mailbox no longer
+   * acts on the account; the email of an account synchronized from a
+   * directory cannot change.
    *
    * @param account the account as edited, identified by its login
    * @param locale the locale of the validation messages
@@ -194,7 +205,8 @@ public interface UserAccountService {
    *           message: {@code PASSWORD:}, {@code FIRSTNAME:},
    *           {@code LASTNAME:} or {@code EMAIL:} followed by the validation
    *           message, or one of {@link #EMAIL_ALREADY_EXISTS},
-   *           {@link #LANGUAGE_INVALID}, {@link #SELF_DISABLE},
+   *           {@link #EMAIL_EXTERNAL_STORE}, {@link #LANGUAGE_INVALID},
+   *           {@link #SELF_DISABLE},
    *           {@link #DISABLE_SUPER_USER}, {@code USER:EMPTY} or
    *           {@code USER:NOT_FOUND}; nothing is written then
    * @throws UserAccountUpdateException when the store did not complete the

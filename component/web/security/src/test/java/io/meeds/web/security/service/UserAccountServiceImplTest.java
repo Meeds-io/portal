@@ -19,6 +19,7 @@
 package io.meeds.web.security.service;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -30,6 +31,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -47,9 +49,11 @@ import java.util.regex.Pattern;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnitRunner;
+import org.springframework.beans.factory.annotation.Qualifier;
 
 import org.exoplatform.commons.ObjectAlreadyExistsException;
 import org.exoplatform.commons.utils.ListAccess;
@@ -79,6 +83,7 @@ import org.exoplatform.services.resources.LocaleConfigService;
 import org.exoplatform.services.organization.UserHandler;
 import org.exoplatform.web.login.recovery.ChangePasswordConnector;
 import org.exoplatform.web.login.recovery.PasswordRecoveryService;
+import org.exoplatform.web.security.security.CookieTokenService;
 
 @RunWith(MockitoJUnitRunner.class)
 public class UserAccountServiceImplTest {
@@ -122,6 +127,9 @@ public class UserAccountServiceImplTest {
 
   @Mock
   private ChangePasswordConnector           changePasswordConnector;
+
+  @Mock
+  private CookieTokenService                cookieTokenService;
 
   @InjectMocks
   private RestartCountingUserAccountService userAccountService;
@@ -717,6 +725,137 @@ public class UserAccountServiceImplTest {
   }
 
   /**
+   * An edit that changes the email ends the password reset links, the
+   * onboarding links and the remember-me tokens of the account, once the new
+   * email is written
+   */
+  @Test
+  public void testUpdateUserEndsTheLinksAndTokensWhenTheEmailChanges() throws Exception {
+    storedAccount(true);
+    userAccountService.updateUser(edit("Jane", "Doe", "jane.new@example.com", null, true, null), Locale.ENGLISH, "admin");
+
+    assertEquals("jane.new@example.com", createdUser.getEmail());
+    InOrder order = inOrder(userHandler, cookieTokenService);
+    order.verify(userHandler).saveUser(any(), eq(true));
+    order.verify(cookieTokenService).deleteTokensByUsernameAndType("jdoe", CookieTokenService.FORGOT_PASSWORD_TOKEN);
+    order.verify(cookieTokenService).deleteTokensByUsernameAndType("jdoe", CookieTokenService.ONBOARD_TOKEN);
+    order.verify(cookieTokenService).deleteTokensByUsernameAndType("jdoe", CookieTokenService.REMEMBER_ME_TOKEN);
+    verify(cookieTokenService, times(3)).deleteTokensByUsernameAndType(anyString(), anyString());
+  }
+
+  /**
+   * An edit that leaves the email as stored keeps the links and the tokens,
+   * whatever else it changes
+   */
+  @Test
+  public void testUpdateUserKeepsTheLinksAndTokensWhenTheEmailIsKept() throws Exception {
+    storedAccount(true);
+    userAccountService.updateUser(edit("Janet", "Smith", EMAIL, "fr", true, null), Locale.ENGLISH, "admin");
+
+    assertEquals("Janet", createdUser.getFirstName());
+    assertEquals(EMAIL, createdUser.getEmail());
+    verify(cookieTokenService, never()).deleteTokensByUsernameAndType(anyString(), anyString());
+  }
+
+  /**
+   * The tokens are kept under the login as stored: an edit sent under
+   * another spelling of it ends them under the stored one
+   */
+  @Test
+  public void testUpdateUserEndsTheTokensUnderTheStoredLogin() throws Exception {
+    storedAccount(true);
+    lenient().when(userHandler.findUserByName(eq("JDoe"), eq(UserStatus.ANY))).thenAnswer(invocation -> copy(createdUser));
+    UserAccount account = edit("Jane", "Doe", "jane.new@example.com", null, true, null);
+    account.setUserName("JDoe");
+
+    userAccountService.updateUser(account, Locale.ENGLISH, "admin");
+
+    assertEquals("jane.new@example.com", createdUser.getEmail());
+    verify(cookieTokenService).deleteTokensByUsernameAndType("jdoe", CookieTokenService.FORGOT_PASSWORD_TOKEN);
+    verify(cookieTokenService).deleteTokensByUsernameAndType("jdoe", CookieTokenService.ONBOARD_TOKEN);
+    verify(cookieTokenService).deleteTokensByUsernameAndType("jdoe", CookieTokenService.REMEMBER_ME_TOKEN);
+    verify(cookieTokenService, never()).deleteTokensByUsernameAndType(eq("JDoe"), anyString());
+  }
+
+  /**
+   * A deletion that fails does not stop the others nor the update
+   */
+  @Test
+  public void testUpdateUserGoesOnWhenADeletionFails() throws Exception {
+    storedAccount(true);
+    doThrow(new IllegalStateException("store down")).when(cookieTokenService)
+                                                    .deleteTokensByUsernameAndType("jdoe", CookieTokenService.FORGOT_PASSWORD_TOKEN);
+    doThrow(new IllegalStateException("store down")).when(cookieTokenService)
+                                                    .deleteTokensByUsernameAndType("jdoe", CookieTokenService.ONBOARD_TOKEN);
+
+    userAccountService.updateUser(edit("Jane", "Doe", "jane.new@example.com", null, true, null), Locale.ENGLISH, "admin");
+
+    assertEquals("jane.new@example.com", createdUser.getEmail());
+    verify(cookieTokenService).deleteTokensByUsernameAndType("jdoe", CookieTokenService.FORGOT_PASSWORD_TOKEN);
+    verify(cookieTokenService).deleteTokensByUsernameAndType("jdoe", CookieTokenService.ONBOARD_TOKEN);
+    verify(cookieTokenService).deleteTokensByUsernameAndType("jdoe", CookieTokenService.REMEMBER_ME_TOKEN);
+  }
+
+  /**
+   * A write the store reports as failed may follow a stored email, since it
+   * commits around its listeners: the links and tokens end, and the edit is
+   * reported as not proven
+   */
+  @Test
+  public void testUpdateUserEndsTheLinksWhenTheStoreReportsAFailedWrite() throws Exception {
+    storedAccount(true);
+    doThrow(new IllegalStateException("listener failed")).when(userHandler).saveUser(any(), eq(true));
+
+    assertIncomplete(edit("Jane", "Doe", "jane.new@example.com", null, true, null));
+
+    verify(cookieTokenService).deleteTokensByUsernameAndType("jdoe", CookieTokenService.FORGOT_PASSWORD_TOKEN);
+    verify(cookieTokenService).deleteTokensByUsernameAndType("jdoe", CookieTokenService.ONBOARD_TOKEN);
+    verify(cookieTokenService).deleteTokensByUsernameAndType("jdoe", CookieTokenService.REMEMBER_ME_TOKEN);
+  }
+
+  /**
+   * The email of an account synchronized from a directory is changed in the
+   * directory: a new one is refused before any write, even when another
+   * account holds it, and nothing is deleted
+   */
+  @Test
+  public void testUpdateUserRefusesANewEmailForADirectoryAccount() throws Exception {
+    storedAccount(true);
+    createdUser.setOriginatingStore("ldap");
+    assertRefused(UserAccountService.EMAIL_EXTERNAL_STORE, edit("Jane", "Doe", "jane.new@example.com", null, true, null), "admin");
+    lenient().when(usersByEmail.getSize()).thenReturn(1);
+    assertRefused(UserAccountService.EMAIL_EXTERNAL_STORE, edit("Jane", "Doe", "taken@example.com", "fr", true, "LongEnough1"), "admin");
+    assertEquals(EMAIL, createdUser.getEmail());
+  }
+
+  /**
+   * A directory account stays editable when its email is sent back as
+   * stored: the other fields are written, and no link nor token ends
+   */
+  @Test
+  public void testUpdateUserEditsADirectoryAccountThatKeepsItsEmail() throws Exception {
+    storedAccount(true);
+    createdUser.setOriginatingStore("ldap");
+    userAccountService.updateUser(edit("Janet", "Smith", EMAIL, null, true, null), Locale.ENGLISH, "admin");
+
+    assertEquals("Janet", createdUser.getFirstName());
+    assertEquals("Smith", createdUser.getLastName());
+    assertEquals(EMAIL, createdUser.getEmail());
+    verify(cookieTokenService, never()).deleteTokensByUsernameAndType(anyString(), anyString());
+  }
+
+  /**
+   * The token service is the remember-me one: the services extending it are
+   * beans of the same type, and the kernel names its beans after their key
+   */
+  @Test
+  public void testTheRememberMeTokenServiceIsInjected() throws Exception {
+    Qualifier qualifier = UserAccountServiceImpl.class.getDeclaredField("cookieTokenService").getAnnotation(Qualifier.class);
+    assertNotNull(qualifier);
+    assertEquals(CookieTokenService.class.getName(), qualifier.value());
+  }
+
+  /**
    * The password is changed first and proven to authenticate; when it does
    * not, nothing else is written
    */
@@ -815,6 +954,7 @@ public class UserAccountServiceImplTest {
     verify(changePasswordConnector, never()).changePassword(any(), any());
     verify(userHandler, never()).saveUser(any(), any(Boolean.class));
     verify(userHandler, never()).setEnabled(anyString(), any(Boolean.class), any(Boolean.class));
+    verify(cookieTokenService, never()).deleteTokensByUsernameAndType(anyString(), anyString());
     assertNull(storedProfile);
   }
 
@@ -858,6 +998,7 @@ public class UserAccountServiceImplTest {
     copy.setEmail(user.getEmail());
     copy.setFirstName(user.getFirstName());
     copy.setLastName(user.getLastName());
+    copy.setOriginatingStore(user.getOriginatingStore());
     return copy;
   }
 
@@ -871,6 +1012,8 @@ public class UserAccountServiceImplTest {
         set(service, field, localeConfigService);
       } else if (field.getType() == OtpService.class) {
         set(service, field, otpService);
+      } else if (field.getType() == CookieTokenService.class) {
+        set(service, field, cookieTokenService);
       }
     }
   }

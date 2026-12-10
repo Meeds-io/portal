@@ -309,8 +309,9 @@ public class UserRestResourcesV1 implements ResourceContainer {
   @ApiResponses(
       value = {
           @ApiResponse(responseCode = "200", description = "Request fulfilled"),
-          @ApiResponse(responseCode = "400", description = "Invalid query input, or a language that is not a supported"
-              + " locale: LANGUAGE:INVALID"),
+          @ApiResponse(responseCode = "400", description = "Invalid query input, a language that is not a supported"
+              + " locale: LANGUAGE:INVALID, or a new email for an account synchronized from a directory:"
+              + " EMAIL:EXTERNAL_STORE"),
           @ApiResponse(responseCode = "404", description = "Unknown user"),
           @ApiResponse(responseCode = "403", description = "User not administrator, or the session has not been confirmed with a one-time password: OTP_REQUIRED"),
           @ApiResponse(responseCode = "500", description = "The update could not be proven: USER:PASSWORD_NOT_STORED or"
