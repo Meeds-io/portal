@@ -45,6 +45,37 @@ public interface SettingService {
   public void set(Context context, Scope scope, String key, SettingValue<?> value);
 
   /**
+   * Saves a value with the key that is composed by context, scope, key only
+   * when no value is stored for it. The call that saves the value answers
+   * true, and a call for a key that has a value stored answers false,
+   * whichever node of the cluster stored it. A call that could not save the
+   * value, nor find one stored, fails with an exception, unlike
+   * {@link #set(Context, Scope, String, SettingValue)}, whose failure may only
+   * be logged. This default fails: an implementation that stores the value
+   * overrides it with a check that the nodes of the cluster share, since a
+   * check that is not atomic would give a guarantee it does not hold. An
+   * implementation states where its check does not hold.
+   * <p>
+   * No transaction may be active on the calling thread: the call commits its
+   * own, and a refusal that the database raises when the enclosing transaction
+   * ends could not be answered as a stored value. An implementation fails with
+   * an {@link IllegalStateException} when one is active.
+   *
+   * @param context The context with which the specified value is associated.
+   * @param scope The scope with which the specified value is associated.
+   * @param key The key with which the specified value is associated.
+   * @param value The value associated with the specified key.
+   * @return true when this call saved the value, false when a value was
+   *         already stored for the key
+   * @throws IllegalStateException when a transaction is active on the calling
+   *           thread
+   * @LevelAPI Experimental
+   */
+  default boolean setIfAbsent(Context context, Scope scope, String key, SettingValue<?> value) {
+    throw new UnsupportedOperationException("This setting service can't store a value only when none is stored");
+  }
+
+  /**
    * Removes a value associated with a specified composite key.
    *
    * @param context The context with which the specified value is associated.

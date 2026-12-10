@@ -25,6 +25,8 @@ import org.exoplatform.commons.api.settings.SettingService;
 import org.exoplatform.commons.api.settings.SettingValue;
 import org.exoplatform.commons.api.settings.data.*;
 import org.exoplatform.commons.event.impl.EventManagerImpl;
+import org.exoplatform.commons.persistence.impl.EntityManagerService;
+import org.exoplatform.container.ExoContainerContext;
 import org.exoplatform.services.listener.Event;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
@@ -34,6 +36,8 @@ import org.exoplatform.settings.jpa.entity.SettingsEntity;
 
 import java.util.*;
 import java.util.stream.Collectors;
+
+import jakarta.persistence.EntityManager;
 
 import static org.exoplatform.settings.jpa.EntityConverter.convertContextToContextEntity;
 import static org.exoplatform.settings.jpa.EntityConverter.convertScopeToScopeEntity;
@@ -134,6 +138,53 @@ public class JPASettingServiceImpl implements SettingService {
       LOG.error("An error occurred while saving setting: contextType=" + context.getName() + ", contextName=" + context.getId()
           + ", scopeType=" + scope.getName() + " and scopeName=" + scope.getId() + " and key=" + key, e);
     }
+  }
+
+  /**
+   * {@inheritDoc}
+   * <p>
+   * The check is the unique constraint of the settings table (name, scope,
+   * context), which every node of the cluster shares. Where the scope the key
+   * belongs to has a row, the database stores the key once: the call that
+   * stores it answers true, and a call for a key that is stored finds its
+   * value and answers false. The context and the scope rows are resolved, or
+   * created, in a transaction of their own that is committed before the key is
+   * inserted, and the scope of a null name (the global scope) is read as the
+   * one of the lowest identifier. No unique key protects a scope row of a null
+   * name: until the global scope has a row in the database, the database does
+   * not guarantee that the key is stored once.
+   * <p>
+   * It must be called with no transaction active, as the refusal is raised at
+   * the flush or the commit of the transaction that {@code insertIfAbsent}
+   * begins, and only a caller outside that transaction can read the stored
+   * value after it.
+   *
+   * @throws IllegalStateException when a transaction is active on the current
+   *           thread
+   */
+  @Override
+  public boolean setIfAbsent(Context context, Scope scope, String key, SettingValue<?> value) {
+    validateContextArgument(context);
+    validateScopeArgument(scope);
+    validateArgumentNullability(key, "setting name is null");
+    validateArgumentNullability(value, "setting value is null");
+    checkNoTransactionActive();
+
+    resolveContextAndScope(context, scope);
+    try {
+      if (!insertIfAbsent(context, scope, key, value)) {
+        return false;
+      }
+    } catch (RuntimeException e) {
+      if (get(context, scope, key) != null) {
+        // Another call stored the key first, and this insert was refused
+        return false;
+      }
+      throw e;
+    }
+    SettingData data = new SettingData(EventType.SETTING_SET, new SettingKey(context, scope, key), value);
+    eventManager.broadcastEvent(new Event<JPASettingServiceImpl, SettingData>(data.getEventType().toString(), this, data));
+    return true;
   }
 
   /**
@@ -325,6 +376,67 @@ public class JPASettingServiceImpl implements SettingService {
     validateArgumentNullability(key, "setting name is null");
     validateArgumentNullability(value, "setting value is null");
     return settingsDAO.countSettingsByNameAndValueAndScope(scope.getName(), scope.getId(), key, value);
+  }
+
+  /**
+   * Makes sure the context and the scope rows exist, each in a transaction of
+   * its own that is committed before the setting is inserted, so that the
+   * setting is inserted under committed rows. A creation that the database
+   * refuses because the context already has a row is repeated once, and finds
+   * it.
+   */
+  private void resolveContextAndScope(Context context, Scope scope) {
+    try {
+      createContextAndScopeIfAbsent(context, scope);
+    } catch (RuntimeException e) {
+      createContextAndScopeIfAbsent(context, scope);
+    }
+  }
+
+  @ExoTransactional
+  private void createContextAndScopeIfAbsent(Context context, Scope scope) {
+    if (settingContextDAO.getContextByTypeAndName(context.getName(), context.getId()) == null) {
+      settingContextDAO.create(convertContextToContextEntity(context));
+    }
+    if (settingScopeDAO.getScopeByTypeAndName(scope.getName(), scope.getId()) == null) {
+      settingScopeDAO.create(convertScopeToScopeEntity(scope));
+    }
+  }
+
+  /**
+   * Inserts the setting in a transaction of its own, which is committed when
+   * the method returns. It is the same mechanism as every write of this
+   * service, which a replacement of this annotation moves as a whole.
+   *
+   * @return true when the setting was inserted, false when it was found stored
+   */
+  @ExoTransactional
+  private boolean insertIfAbsent(Context context, Scope scope, String key, SettingValue<?> value) {
+    ContextEntity contextEntity = settingContextDAO.getContextByTypeAndName(context.getName(), context.getId());
+    ScopeEntity scopeEntity = settingScopeDAO.getScopeByTypeAndName(scope.getName(), scope.getId());
+    if (contextEntity == null || scopeEntity == null) {
+      throw new IllegalStateException("The context or the scope of the setting was removed while it was stored");
+    }
+    if (settingsDAO.getSettingByContextAndScopeAndKey(context.getName(),
+                                                      context.getId(),
+                                                      scope.getName(),
+                                                      scope.getId(),
+                                                      key) != null) {
+      return false;
+    }
+    settingsDAO.create(new SettingsEntity().setScope(scopeEntity)
+                                           .setContext(contextEntity)
+                                           .setName(key)
+                                           .setValue(value.getValue().toString()));
+    return true;
+  }
+
+  private void checkNoTransactionActive() {
+    EntityManagerService entityManagerService = ExoContainerContext.getService(EntityManagerService.class);
+    EntityManager entityManager = entityManagerService == null ? null : entityManagerService.getEntityManager();
+    if (entityManager != null && entityManager.getTransaction().isActive()) {
+      throw new IllegalStateException("A setting can't be stored only when absent inside an active transaction");
+    }
   }
 
   private void validateScopeArgument(Scope scope) {
