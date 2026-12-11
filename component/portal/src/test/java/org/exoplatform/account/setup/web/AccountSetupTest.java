@@ -22,7 +22,9 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -44,15 +46,20 @@ import org.gatein.wci.security.Credentials;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.slf4j.LoggerFactory;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
 
 import org.exoplatform.account.setup.exception.AccountSetupFailedException;
 import org.exoplatform.container.PortalContainer;
+
+import io.meeds.portal.security.model.SignInTime;
+import io.meeds.portal.security.util.SignInTimeUtils;
 
 public class AccountSetupTest {
 
@@ -92,6 +99,8 @@ public class AccountSetupTest {
     request = mock(HttpServletRequest.class);
     response = mock(HttpServletResponse.class);
     when(request.getParameter("setupbutton")).thenReturn("setup");
+    // A container request always has a session to give
+    when(request.getSession()).thenReturn(mock(HttpSession.class));
     servlet = new AccountSetup();
     logger = (Logger) LoggerFactory.getLogger(AccountSetup.class.getName());
     previousLevel = logger.getLevel();
@@ -163,6 +172,48 @@ public class AccountSetupTest {
 
     verify(servletContainer).login(any(HttpServletRequest.class), eq(response), any(Credentials.class));
     verify(response).sendRedirect("/portal");
+  }
+
+  /**
+   * The sign-in records on the session it signed in the time taken before the
+   * container login, and only that: the session stays with every attribute it
+   * held
+   */
+  @Test
+  public void recordsTheSignInTimeOnTheSessionOfTheCreatedAccount() throws Exception {
+    stubCreatedAccount();
+    HttpSession session = mock(HttpSession.class);
+    when(request.getSession()).thenReturn(session);
+    long[] loginStartedAt = new long[1];
+    doAnswer(invocation -> {
+      loginStartedAt[0] = System.currentTimeMillis();
+      Thread.sleep(5);
+      return null;
+    }).when(servletContainer).login(any(HttpServletRequest.class), eq(response), any(Credentials.class));
+
+    servlet.doGet(request, response);
+
+    ArgumentCaptor<SignInTime> signInTime = ArgumentCaptor.forClass(SignInTime.class);
+    verify(session).setAttribute(eq(SignInTimeUtils.SIGN_IN_TIME_ATTRIBUTE), signInTime.capture());
+    assertEquals("admin", signInTime.getValue().login());
+    assertTrue(signInTime.getValue().time() <= loginStartedAt[0]);
+    verify(session, never()).removeAttribute(anyString());
+    verify(session, never()).invalidate();
+  }
+
+  @Test
+  public void recordsNoSignInTimeWhenTheSignInOfTheCreatedAccountIsRefused() throws Exception {
+    stubCreatedAccount();
+    HttpSession session = mock(HttpSession.class);
+    when(request.getSession()).thenReturn(session);
+    doThrow(new AuthenticationException(new ServletException("login failed"))).when(servletContainer)
+                                                                              .login(any(HttpServletRequest.class),
+                                                                                     eq(response),
+                                                                                     any(Credentials.class));
+
+    servlet.doGet(request, response);
+
+    verify(session, never()).setAttribute(anyString(), any());
   }
 
   @Test

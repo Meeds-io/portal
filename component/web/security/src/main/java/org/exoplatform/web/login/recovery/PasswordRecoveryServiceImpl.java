@@ -40,10 +40,13 @@ import io.meeds.portal.mail.model.EmailBrand;
 import io.meeds.portal.mail.model.EmailModel;
 import io.meeds.portal.mail.model.EmailModelBuilder;
 import io.meeds.portal.mail.util.EmailLayout;
+import io.meeds.portal.security.service.SessionRevocationService;
 
 import org.exoplatform.commons.utils.I18N;
 import org.exoplatform.commons.utils.MailUtils;
+import org.exoplatform.container.ExoContainerContext;
 import org.exoplatform.container.PortalContainer;
+import org.exoplatform.container.component.RequestLifeCycle;
 import org.exoplatform.container.xml.InitParams;
 import org.exoplatform.portal.Constants;
 import org.exoplatform.portal.branding.BrandingService;
@@ -105,6 +108,8 @@ public class PasswordRecoveryServiceImpl implements PasswordRecoveryService {
   private String                               changePasswordConnectorName;
 
   private Map<String, ChangePasswordConnector> changePasswordConnectorMap;
+
+  private SessionRevocationService             sessionRevocationService;
 
   public PasswordRecoveryServiceImpl(InitParams initParams,
                                      OrganizationService orgService,
@@ -220,6 +225,11 @@ public class PasswordRecoveryServiceImpl implements PasswordRecoveryService {
       } catch (Exception ex) {
         log.warn("Can not delete token: " + tokenId, ex);
       }
+      try {
+        RequestLifeCycle.restartTransaction();
+      } finally {
+        revokeSessions(username);
+      }
 
       User user = orgService.getUserHandler().findUserByName(username);
       if (user != null) {
@@ -235,6 +245,32 @@ public class PasswordRecoveryServiceImpl implements PasswordRecoveryService {
       log.error("Can not change pass for user: " + username, ex);
       return false;
     }
+  }
+
+  /**
+   * Ends every session of the account once its password, set from a reset or
+   * an onboarding link, is committed: none is kept, the link being followed
+   * outside any session of the account. A failure is logged and does not undo
+   * the change.
+   */
+  private void revokeSessions(String username) {
+    try {
+      getSessionRevocationService().revokeSessions(username, null);
+    } catch (Exception e) {
+      log.warn("The sessions of user {} could not be ended after the password change", username, e);
+    }
+  }
+
+  /**
+   * The service is a Spring bean of the web security module, registered in
+   * the container at runtime by the Kernel-Spring bridge, after this
+   * component: it is resolved by type at call time, once
+   */
+  private SessionRevocationService getSessionRevocationService() {
+    if (sessionRevocationService == null) {
+      sessionRevocationService = ExoContainerContext.getService(SessionRevocationService.class);
+    }
+    return sessionRevocationService;
   }
 
   @Override

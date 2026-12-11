@@ -33,17 +33,26 @@ import org.springframework.security.web.context.SecurityContextRepository;
 
 import org.exoplatform.container.ExoContainer;
 import org.exoplatform.container.ExoContainerContext;
+import org.exoplatform.container.component.ComponentRequestLifecycle;
+import org.exoplatform.container.component.RequestLifeCycle;
 import org.exoplatform.container.web.AbstractFilter;
+import org.exoplatform.services.cache.CacheService;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
+import org.exoplatform.services.organization.OrganizationService;
+import org.exoplatform.services.organization.User;
+import org.exoplatform.services.organization.UserStatus;
 import org.exoplatform.services.security.Authenticator;
 import org.exoplatform.services.security.ConversationRegistry;
 import org.exoplatform.services.security.ConversationState;
 import org.exoplatform.services.security.Identity;
 import org.exoplatform.services.security.IdentityRegistry;
 import org.exoplatform.services.security.web.HttpSessionStateKey;
+import org.exoplatform.web.UserSessionGuard;
 import org.exoplatform.web.login.LoginUtils;
 import org.exoplatform.web.security.security.CookieTokenService;
+
+import io.meeds.portal.security.util.SignInTimeUtils;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -65,10 +74,15 @@ import jakarta.servlet.http.HttpServletResponse;
  * Spring Security and routed to the {@code AuthenticationManager} as a
  * {@code UsernamePasswordAuthenticationToken}, which
  * {@link PortalAuthenticationManager} deliberately does not support.<br>
- * Nothing here ever deletes the remember-me cookie: the token store is the
- * source of truth for a token's validity, and a failure reaching this filter
- * says nothing about the token — it is internal, or the user was removed since
- * the token was issued.<br>
+ * This filter runs after {@link PortalIdentityFilter}, whose guard
+ * ({@link UserSessionGuard}) checks the requests already signed in: the
+ * request that signs in with a token is checked here, before the user is
+ * authenticated. A token issued before a revocation of its user's sessions
+ * (SessionRevocationService) signs nobody in, and its cookie is deleted.<br>
+ * No other case deletes the remember-me cookie: the token store is the source
+ * of truth for a token's validity, and a failure reaching this filter says
+ * nothing about the token — it is internal, or the user was removed since the
+ * token was issued.<br>
  * Note: added to be included in class packages scan for Spring
  */
 public class PortalRememberMeFilter extends AbstractFilter {
@@ -78,6 +92,8 @@ public class PortalRememberMeFilter extends AbstractFilter {
   private ConversationRegistry            conversationRegistry;
 
   private IdentityRegistry                identityRegistry;
+
+  private CacheService                    cacheService;
 
   private Authenticator                   authenticator;
 
@@ -116,11 +132,28 @@ public class PortalRememberMeFilter extends AbstractFilter {
     ExoContainer container = getContainer();
     ExoContainerContext.setCurrentContainer(container);
     try {
-      String username = getRememberMeTokenUser(request);
+      String token = LoginUtils.getRememberMeTokenCookie(request);
+      String username = getRememberMeTokenUser(token);
       if (username != null) {
         try {
+          // The sign-in counts from the token's issue time, the oldest one
+          // when the token is found no more: a token issued before a
+          // revocation of its user's sessions opens no session that is served.
+          // An issue time or an account that cannot be read signs nobody in
+          // and keeps the cookie, as the catch below does
+          Long issueTime = getCookieTokenService().getIssueTime(token);
+          long signInTime = issueTime == null ? 0 : issueTime;
+          String storedUsername = getStoredUsername(container, username);
+          if (UserSessionGuard.isSignInRevoked(storedUsername, signInTime, getCacheService(container))) {
+            // The identity filter and its guard run before this filter, so
+            // the request that signs in is checked here. The token is
+            // rejected for good, which tells it from a transient failure
+            LoginUtils.clearRememberMeCookie(request, response);
+            return;
+          }
           Authentication authentication = authenticate(request, response, username);
           if (authentication != null) {
+            SignInTimeUtils.recordSignIn(request, storedUsername, signInTime);
             Identity identity = getIdentity(container, username);
             if (identity != null) {
               ConversationState state = new ConversationState(identity);
@@ -134,8 +167,9 @@ public class PortalRememberMeFilter extends AbstractFilter {
           // statement about the token: an unusable one yields no username at
           // all (AbstractTokenService.validateToken logs and returns null on
           // any store failure), and what does reach this catch is an internal
-          // failure or a user removed since the token was issued — a disabled
-          // or non-member user comes back as an anonymous authentication
+          // failure (an issue time or an account that cannot be read included)
+          // or a user removed since the token was issued — a disabled or
+          // non-member user comes back as an anonymous authentication
           // instead. So a transient IDM or database failure must not cost the
           // user their remember-me token, which deleting the cookie here did.
           LOG.warn("Error while authenticating user {} with its rememberme token, the token is kept", username, e);
@@ -173,14 +207,34 @@ public class PortalRememberMeFilter extends AbstractFilter {
     return authentication;
   }
 
-  private String getRememberMeTokenUser(HttpServletRequest request) {
-    String token = LoginUtils.getRememberMeTokenCookie(request);
-    if (token != null) {
-      ExoContainer container = getContainer();
-      CookieTokenService tokenservice = container.getComponentInstanceOfType(CookieTokenService.class);
-      return tokenservice.validateToken(token, false);
+  /**
+   * @return the login as the account stores it, read once per sign-in: the
+   *         token holds the login as it was typed when the token was issued.
+   *         The token's own login when no account is found.
+   * @throws Exception when the account cannot be read
+   */
+  private String getStoredUsername(ExoContainer container, String username) throws Exception {
+    OrganizationService organizationService = container.getComponentInstanceOfType(OrganizationService.class);
+    boolean begun = organizationService instanceof ComponentRequestLifecycle;
+    if (begun) {
+      RequestLifeCycle.begin((ComponentRequestLifecycle) organizationService);
     }
-    return null;
+    try {
+      User user = organizationService.getUserHandler().findUserByName(username, UserStatus.ANY);
+      return user == null ? username : user.getUserName();
+    } finally {
+      if (begun) {
+        RequestLifeCycle.end();
+      }
+    }
+  }
+
+  private String getRememberMeTokenUser(String token) {
+    return token == null ? null : getCookieTokenService().validateToken(token, false);
+  }
+
+  private CookieTokenService getCookieTokenService() {
+    return getContainer().getComponentInstanceOfType(CookieTokenService.class);
   }
 
   private Identity getIdentity(ExoContainer container, String userId) {
@@ -201,6 +255,13 @@ public class PortalRememberMeFilter extends AbstractFilter {
       identityRegistry = container.getComponentInstanceOfType(IdentityRegistry.class);
     }
     return identityRegistry;
+  }
+
+  private CacheService getCacheService(ExoContainer container) {
+    if (cacheService == null) {
+      cacheService = container.getComponentInstanceOfType(CacheService.class);
+    }
+    return cacheService;
   }
 
   private ConversationRegistry getConversationRegistry(ExoContainer container) {

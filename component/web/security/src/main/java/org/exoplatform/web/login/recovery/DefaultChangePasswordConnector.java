@@ -63,16 +63,30 @@ public class DefaultChangePasswordConnector extends ChangePasswordConnector {
     }
   }
   
+  /**
+   * Saves the new password, then deletes the user's remember-me tokens and
+   * onboarding links. A throw means nothing was stored: once the password is
+   * saved, a deletion that fails is logged and does not fail the change, nor
+   * stop the other deletion.
+   */
   private void changeInternalPassword(User user, String password) throws Exception {
     long startTime = System.currentTimeMillis();
     user.setPassword(password);
     organizationService.getUserHandler().saveUser(user, true);
-    cookieTokenService.deleteTokensByUsernameAndType(user.getUserName(), "");
+    deleteTokens(user.getUserName(), "");
     // a pending onboarding link would set the password again
-    cookieTokenService.deleteTokensByUsernameAndType(user.getUserName(), CookieTokenService.ONBOARD_TOKEN);
+    deleteTokens(user.getUserName(), CookieTokenService.ONBOARD_TOKEN);
     long totalTime = System.currentTimeMillis() - startTime;
 
     log.info("service={} operation={} parameters=\"user:{}\" status=ok duration_ms={}",
              LOG_SERVICE_NAME, "changeInternalPassword", user.getUserName(), totalTime);
+  }
+
+  private void deleteTokens(String username, String tokenType) {
+    try {
+      cookieTokenService.deleteTokensByUsernameAndType(username, tokenType);
+    } catch (Exception e) {
+      log.warn("The tokens of type '{}' of user {} could not be deleted after its password change", tokenType, username, e);
+    }
   }
 }

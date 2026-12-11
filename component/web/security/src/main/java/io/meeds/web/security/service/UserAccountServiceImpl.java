@@ -65,6 +65,8 @@ import org.exoplatform.services.resources.LocaleConfigService;
 import org.exoplatform.web.login.recovery.PasswordRecoveryService;
 import org.exoplatform.web.security.security.CookieTokenService;
 
+import io.meeds.portal.security.service.SessionRevocationService;
+
 @Service
 public class UserAccountServiceImpl implements UserAccountService {
 
@@ -135,6 +137,9 @@ public class UserAccountServiceImpl implements UserAccountService {
   @Qualifier("org.exoplatform.web.security.security.CookieTokenService")
   private CookieTokenService      cookieTokenService;
 
+  @Autowired
+  private SessionRevocationService sessionRevocationService;
+
   @Override
   public void confirmSession(String username, String otpCode) throws IllegalAccessException {
     otpService.validateAndConsumeOtp(username, OTP_METHOD, otpCode);
@@ -186,6 +191,14 @@ public class UserAccountServiceImpl implements UserAccountService {
 
   @Override
   public void updateUser(UserAccount account, Locale locale, String modifier) throws UserAccountUpdateException {
+    updateUser(account, locale, modifier, null);
+  }
+
+  @Override
+  public void updateUser(UserAccount account,
+                         Locale locale,
+                         String modifier,
+                         String modifierSessionId) throws UserAccountUpdateException {
     if (account == null || StringUtils.isBlank(account.getUserName())) {
       throw new IllegalArgumentException("USER:EMPTY");
     }
@@ -228,17 +241,28 @@ public class UserAccountServiceImpl implements UserAccountService {
         throw new IllegalArgumentException(DISABLE_SUPER_USER);
       }
     }
+    // Whoever edits their own account keeps the session they made the change
+    // from; an administrator editing another account keeps none of its
+    // sessions
+    String keptSessionId = isOwnAccount(modifier, username, user) ? modifierSessionId : null;
     // The password first: a connector refusal throws and nothing else is
-    // written; a stored one is proven before the other writes
+    // written; a stored one is proven before the other writes. The sessions
+    // end once the new password is committed, and even when it cannot be
+    // proven: the connector may have stored it all the same
     if (password != null) {
       try {
         passwordRecoveryService.getActiveChangePasswordConnector().changePassword(username, password);
       } catch (Exception e) {
         throw new IllegalStateException("The password of " + username + " could not be changed", e);
       }
+      try {
+        restartTransaction();
+      } finally {
+        revokeSessions(user.getUserName(), keptSessionId, "password");
+      }
       verifyPassword(username, password);
     }
-    writeFields(username, account);
+    writeFields(username, account, keptSessionId);
     writeEnabled(username, user.isEnabled(), enabled);
     if (language != null) {
       try {
@@ -532,13 +556,13 @@ public class UserAccountServiceImpl implements UserAccountService {
 
   /**
    * Proves that the new password of an internal-store account authenticates,
-   * read in a new transaction: the internal connector saves through the
-   * store's swallowing flush. A deactivated account cannot sign in, so its
-   * password is checked against the store directly, which the store's own
-   * handler class alone offers
+   * read in the new transaction the caller opened once the password was
+   * committed: the internal connector saves through the store's swallowing
+   * flush. A deactivated account cannot sign in, so its password is checked
+   * against the store directly, which the store's own handler class alone
+   * offers
    */
   private void verifyPassword(String username, String password) throws UserAccountUpdateException {
-    restartTransaction();
     evict(username);
     try {
       User stored = findUser(username);
@@ -574,7 +598,7 @@ public class UserAccountServiceImpl implements UserAccountService {
    * not the store reports the write as done: it commits around its listeners,
    * so a failure they raise may follow a stored email.
    */
-  private void writeFields(String username, UserAccount account) {
+  private void writeFields(String username, UserAccount account, String keptSessionId) {
     String storedUsername = username;
     boolean emailChanged = false;
     try {
@@ -597,19 +621,48 @@ public class UserAccountServiceImpl implements UserAccountService {
       LOG.warn("The names and email of the account {} could not be stored", username, e);
     }
     if (emailChanged) {
-      endLinksOfFormerEmail(storedUsername);
+      endLinksOfFormerEmail(storedUsername, keptSessionId);
     }
   }
 
   /**
    * Deletes the password reset links and the onboarding links of the account,
-   * and its remember-me tokens, as the account's own email change does: each
-   * deletion that fails is logged and does not stop the others nor the update.
+   * and its remember-me tokens, as the account's own email change does, and
+   * ends its sessions but the kept one once the new email is committed: a
+   * deletion or a revocation that fails is logged and does not stop the
+   * others nor the update; a commit that fails is thrown once the sessions
+   * end.
    */
-  private void endLinksOfFormerEmail(String username) {
+  private void endLinksOfFormerEmail(String username, String keptSessionId) {
     deleteTokens(username, CookieTokenService.FORGOT_PASSWORD_TOKEN, "password reset links");
     deleteTokens(username, CookieTokenService.ONBOARD_TOKEN, "onboarding links");
     deleteTokens(username, CookieTokenService.REMEMBER_ME_TOKEN, "remember-me tokens");
+    try {
+      restartTransaction();
+    } finally {
+      revokeSessions(username, keptSessionId, "email");
+    }
+  }
+
+  /**
+   * Ends the sessions of the account once its password or its email changed,
+   * but the kept one. A failure is logged and does not undo the change.
+   */
+  private void revokeSessions(String username, String keptSessionId, String change) {
+    try {
+      sessionRevocationService.revokeSessions(username, keptSessionId);
+    } catch (Exception e) {
+      LOG.warn("The sessions of user {} could not be ended after the {} change", username, change, e);
+    }
+  }
+
+  /**
+   * @return true when the modifier edits their own account, named by its login
+   *         as sent or as stored
+   */
+  private static boolean isOwnAccount(String modifier, String username, User user) {
+    return StringUtils.isNotBlank(modifier)
+           && (StringUtils.equals(modifier, username) || StringUtils.equals(modifier, user.getUserName()));
   }
 
   private void deleteTokens(String username, String tokenType, String description) {

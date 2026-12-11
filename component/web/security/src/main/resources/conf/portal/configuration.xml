@@ -69,4 +69,73 @@
       </init-params>
     </component-plugin>
   </external-component-plugins>
+
+  <!-- The session revocation cache (SessionRevocationStorage): the last revocation of each user's sessions. It has no
+       live time (-1): a revocation is held until the cluster restarts, and a session signed in before it is refused
+       whenever it comes back. It holds one entry per account whose password or email changed since the cluster started,
+       and only its size bounds it. Past its size an entry can be evicted, a recent one included when no request has read
+       it, and the sessions it ended are then served again: the local cache (ConcurrentFIFOExoCache, where a new write of
+       an entry moves it to the tail) drops the entry written first, and the clustered one (Infinispan 16,
+       BoundedSegmentedDataContainer on Caffeine) admits entries by frequency, so a new entry no request has read yet can
+       be the one dropped. The time of a revocation and the time of a sign-in are read on
+       the clocks of the nodes that serve them, which are kept in sync (NTP). An undeclared cache would take the default
+       configuration (300 entries, 10 minutes). It is state no store holds, which the other nodes could not load: replicated
+       in a cluster. A second declaration of the same name (commons-exo's cache-configuration.xml) replaces this one whole,
+       and a declaration with no cacheMode is a local cache: whichever registers last, both carry the same size, live time
+       and cluster mode.
+       The single sign-on cache (SessionRevocationStorage): the sign-in of each single sign-on browser, filed under the
+       hash of its cookie. It has no live time either, and only its size bounds it: past its size an entry can be evicted,
+       and the sign-in of its browser is then unknown. It is stored again from the browser's sessions at the browser's next
+       request, and while a revocation is held a session of the browser that holds no time is refused, which signs that
+       browser in again. A single sign-on in use is stored again once an hour at most: under the local cache (FIFO) that
+       keeps a used entry from being the oldest; under the clustered one, which admits by frequency, it protects no entry.
+       Replicated in a cluster as well, and declared the same in commons-exo. -->
+  <external-component-plugins>
+    <target-component>org.exoplatform.services.cache.CacheService</target-component>
+    <component-plugin>
+      <name>SessionRevocationCacheConfig</name>
+      <set-method>addExoCacheConfig</set-method>
+      <type>org.exoplatform.services.cache.ExoCacheConfigPlugin</type>
+      <init-params>
+        <object-param>
+          <name>portal.SessionRevocationUsers</name>
+          <object type="org.exoplatform.services.cache.ExoCacheConfig">
+            <field name="name">
+              <string>portal.SessionRevocationUsers</string>
+            </field>
+            <field name="maxSize">
+              <int>${exo.cache.portal.SessionRevocationUsers.MaxNodes:100000}</int>
+            </field>
+            <field name="liveTime">
+              <long>${exo.cache.portal.SessionRevocationUsers.TimeToLive:-1}</long>
+            </field>
+            <field
+              name="cacheMode"
+              profiles="cluster">
+              <string>${exo.cache.portal.SessionRevocationUsers.cacheMode:replication}</string>
+            </field>
+          </object>
+        </object-param>
+        <object-param>
+          <name>portal.SessionRevocationSingleSignOns</name>
+          <object type="org.exoplatform.services.cache.ExoCacheConfig">
+            <field name="name">
+              <string>portal.SessionRevocationSingleSignOns</string>
+            </field>
+            <field name="maxSize">
+              <int>${exo.cache.portal.SessionRevocationSingleSignOns.MaxNodes:100000}</int>
+            </field>
+            <field name="liveTime">
+              <long>${exo.cache.portal.SessionRevocationSingleSignOns.TimeToLive:-1}</long>
+            </field>
+            <field
+              name="cacheMode"
+              profiles="cluster">
+              <string>${exo.cache.portal.SessionRevocationSingleSignOns.cacheMode:replication}</string>
+            </field>
+          </object>
+        </object-param>
+      </init-params>
+    </component-plugin>
+  </external-component-plugins>
 </configuration>
