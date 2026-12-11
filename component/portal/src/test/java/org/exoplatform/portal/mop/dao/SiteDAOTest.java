@@ -57,7 +57,9 @@ public class SiteDAOTest extends AbstractDAOTest {
 
   /**
    * Both locks of a site row carry the lock timeout: without it PostgreSQL
-   * waits for the row with no limit
+   * waits for the row with no limit. This checks the hint the DAO passes; that
+   * PostgreSQL applies it as lock_timeout and MySQL ignores it is the
+   * dialect's behaviour, which no test runs here
    */
   @SuppressWarnings("unchecked")
   public void testSiteRowLocksCarryTheLockTimeout() {

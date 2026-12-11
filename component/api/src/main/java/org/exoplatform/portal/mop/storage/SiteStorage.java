@@ -91,5 +91,4 @@ public interface SiteStorage {
    * @param work what to commit with the property, may be null
    */
   void saveProperty(SiteKey siteKey, String name, String value, Runnable work);
-
 }

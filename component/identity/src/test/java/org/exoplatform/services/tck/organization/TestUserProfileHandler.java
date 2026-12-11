@@ -19,9 +19,9 @@
 package org.exoplatform.services.tck.organization;
 
 import org.exoplatform.services.organization.UserProfile;
-import org.exoplatform.services.organization.idm.UserProfileAttributeWriter;
 import org.exoplatform.services.organization.UserProfileEventListener;
 import org.exoplatform.services.organization.UserProfileEventListenerHandler;
+import org.exoplatform.services.organization.idm.UserProfileAttributeWriter;
 
 import java.util.List;
 

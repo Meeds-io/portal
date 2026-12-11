@@ -170,7 +170,10 @@ public class UserAccountServiceImplTest {
     LocaleConfig french = mock(LocaleConfig.class);
     lenient().when(french.getLocaleName()).thenReturn("fr");
     lenient().when(french.getLocale()).thenReturn(Locale.FRENCH);
-    lenient().when(localeConfigService.getLocalConfigs()).thenReturn(List.of(english, french));
+    LocaleConfig brazilian = mock(LocaleConfig.class);
+    lenient().when(brazilian.getLocaleName()).thenReturn("pt_BR");
+    lenient().when(brazilian.getLocale()).thenReturn(Locale.of("pt", "BR"));
+    lenient().when(localeConfigService.getLocalConfigs()).thenReturn(List.of(english, french, brazilian));
 
     lenient().when(userHandler.findUsersByQuery(any(), eq(UserStatus.ANY))).thenReturn(usersByEmail);
     lenient().when(usersByEmail.getSize()).thenReturn(0);
@@ -462,6 +465,22 @@ public class UserAccountServiceImplTest {
                                                                                   Locale.ENGLISH));
     assertEquals(UserAccountService.LANGUAGE_INVALID, e.getMessage());
     verify(userHandler, never()).createUser(any(), any(Boolean.class));
+  }
+
+  /**
+   * A language is accepted by either form of its name and stored under the
+   * name the platform gives it; a language alone doesn't name its regional
+   * variant
+   */
+  @Test
+  public void testCreateUserStoresTheLanguageUnderThePlatformName() throws Exception {
+    userAccountService.createUser(account("jdoe", null, "pt-BR", null), Locale.ENGLISH);
+    assertEquals("pt_BR", storedProfile.getAttribute("user.language"));
+
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                                              () -> userAccountService.createUser(account("jane", null, "pt", null),
+                                                                                  Locale.ENGLISH));
+    assertEquals(UserAccountService.LANGUAGE_INVALID, e.getMessage());
   }
 
   @Test
