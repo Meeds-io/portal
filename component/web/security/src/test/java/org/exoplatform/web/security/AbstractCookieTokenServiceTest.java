@@ -38,6 +38,24 @@ public abstract class AbstractCookieTokenServiceTest extends AbstractTokenServic
         service.deleteToken(tokenId);
     }
 
+    /**
+     * A token's issue time is its creation time: its expiration time less the
+     * validity of the tokens; a token not found has none
+     */
+    public void testTheIssueTimeOfARememberMeToken() throws Exception {
+        long before = System.currentTimeMillis();
+        String tokenId = service.createToken("root");
+        long after = System.currentTimeMillis();
+        try {
+            Long issueTime = service.getIssueTime(tokenId);
+            assertNotNull(issueTime);
+            assertTrue(issueTime >= before && issueTime <= after);
+            assertNull(service.getIssueTime("unknownselector.unknownvalidator"));
+        } finally {
+            service.deleteToken(tokenId);
+        }
+    }
+
     public void testTheTokensOfADisabledOrDeletedUserGo() throws Exception {
         String rememberMe = service.createToken("jdoe");
         String onboard = service.createToken("jdoe", CookieTokenService.ONBOARD_TOKEN);

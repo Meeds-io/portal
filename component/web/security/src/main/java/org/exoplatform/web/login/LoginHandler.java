@@ -68,6 +68,7 @@ import org.exoplatform.web.security.sso.SSOHelper;
 
 import io.meeds.portal.security.constant.UserRegistrationType;
 import io.meeds.portal.security.service.SecuritySettingService;
+import io.meeds.portal.security.util.SignInTimeUtils;
 import io.meeds.spring.web.localization.HttpRequestLocaleWrapper;
 
 public class LoginHandler extends JspBasedWebHandler {
@@ -224,14 +225,20 @@ public class LoginHandler extends JspBasedWebHandler {
           username = realUsername;
         }
 
+        // The sign-in is recorded, and its remember-me token issued, under the
+        // login as the account stores it, which the name as typed is not when
+        // its case differs
+        String storedUsername = realUsername == null ? username : realUsername;
         Credentials credentials = new Credentials(username, password);
         // This will login or send an AuthenticationException
         try {
+          long signInTime = System.currentTimeMillis();
           ServletContainerFactory.getServletContainer().login(request, response, credentials);
+          SignInTimeUtils.recordSignIn(request, storedUsername, signInTime);
           LOG.debug("User {} authenticated successfuly.", username);
 
           // Handle remember me
-          addRememberMeCookie(request, response, username);
+          addRememberMeCookie(request, response, storedUsername);
         } catch (Exception e) {
           LOG.debug("User {} authentication failed.", username, e);
           status = LoginStatus.FAILED;

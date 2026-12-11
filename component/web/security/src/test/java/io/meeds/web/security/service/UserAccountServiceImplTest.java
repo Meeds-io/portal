@@ -26,6 +26,7 @@ import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
@@ -85,6 +86,8 @@ import org.exoplatform.web.login.recovery.ChangePasswordConnector;
 import org.exoplatform.web.login.recovery.PasswordRecoveryService;
 import org.exoplatform.web.security.security.CookieTokenService;
 
+import io.meeds.portal.security.service.SessionRevocationService;
+
 @RunWith(MockitoJUnitRunner.class)
 public class UserAccountServiceImplTest {
 
@@ -130,6 +133,9 @@ public class UserAccountServiceImplTest {
 
   @Mock
   private CookieTokenService                cookieTokenService;
+
+  @Mock
+  private SessionRevocationService          sessionRevocationService;
 
   @InjectMocks
   private RestartCountingUserAccountService userAccountService;
@@ -658,7 +664,8 @@ public class UserAccountServiceImplTest {
 
   /**
    * The edit writes the names, the email and the language, then reads them
-   * back in a new transaction
+   * back in a new transaction; the changed email is committed first, before
+   * the sessions end
    */
   @Test
   public void testUpdateUserWritesThenReadsBack() throws Exception {
@@ -671,7 +678,7 @@ public class UserAccountServiceImplTest {
     assertEquals("fr", storedProfile.getAttribute("user.language"));
     verify(userHandler, never()).setEnabled(anyString(), any(Boolean.class), any(Boolean.class));
     verify(changePasswordConnector, never()).changePassword(any(), any());
-    assertEquals(1, userAccountService.restarts);
+    assertEquals(2, userAccountService.restarts);
   }
 
   /**
@@ -741,6 +748,47 @@ public class UserAccountServiceImplTest {
     order.verify(cookieTokenService).deleteTokensByUsernameAndType("jdoe", CookieTokenService.ONBOARD_TOKEN);
     order.verify(cookieTokenService).deleteTokensByUsernameAndType("jdoe", CookieTokenService.REMEMBER_ME_TOKEN);
     verify(cookieTokenService, times(3)).deleteTokensByUsernameAndType(anyString(), anyString());
+    // an administrator's edit keeps none of the account's sessions
+    verify(sessionRevocationService).revokeSessions("jdoe", null);
+  }
+
+  /**
+   * The sessions end once the new email is committed, so that the revocation
+   * follows every sign-in the former email allowed
+   */
+  @Test
+  public void testUpdateUserCommitsTheEmailBeforeTheSessionsEnd() throws Exception {
+    storedAccount(true);
+    List<String> events = new ArrayList<>();
+    doAnswer(invocation -> {
+      createdUser.setEmail(invocation.<User> getArgument(0).getEmail());
+      return events.add("write");
+    }).when(userHandler).saveUser(any(), eq(true));
+    userAccountService.onRestart = () -> events.add("commit");
+    doAnswer(invocation -> events.add("revoke")).when(sessionRevocationService).revokeSessions("jdoe", null);
+
+    userAccountService.updateUser(edit("Jane", "Doe", "jane.new@example.com", null, true, null), Locale.ENGLISH, "admin");
+
+    assertEquals("jane.new@example.com", createdUser.getEmail());
+    assertEquals(List.of("write", "commit", "revoke"), events.subList(0, events.indexOf("revoke") + 1));
+  }
+
+  /**
+   * A commit that fails still ends the sessions: the new email may be stored
+   */
+  @Test
+  public void testUpdateUserEndsTheSessionsWhenTheEmailCommitFails() throws Exception {
+    storedAccount(true);
+    userAccountService.onRestart = () -> {
+      throw new IllegalStateException("restart failed");
+    };
+
+    assertThrows(IllegalStateException.class,
+                 () -> userAccountService.updateUser(edit("Jane", "Doe", "jane.new@example.com", null, true, null),
+                                                     Locale.ENGLISH,
+                                                     "admin"));
+
+    verify(sessionRevocationService).revokeSessions("jdoe", null);
   }
 
   /**
@@ -755,6 +803,7 @@ public class UserAccountServiceImplTest {
     assertEquals("Janet", createdUser.getFirstName());
     assertEquals(EMAIL, createdUser.getEmail());
     verify(cookieTokenService, never()).deleteTokensByUsernameAndType(anyString(), anyString());
+    verify(sessionRevocationService, never()).revokeSessions(nullable(String.class), nullable(String.class));
   }
 
   /**
@@ -775,6 +824,8 @@ public class UserAccountServiceImplTest {
     verify(cookieTokenService).deleteTokensByUsernameAndType("jdoe", CookieTokenService.ONBOARD_TOKEN);
     verify(cookieTokenService).deleteTokensByUsernameAndType("jdoe", CookieTokenService.REMEMBER_ME_TOKEN);
     verify(cookieTokenService, never()).deleteTokensByUsernameAndType(eq("JDoe"), anyString());
+    verify(sessionRevocationService).revokeSessions("jdoe", null);
+    verify(sessionRevocationService, never()).revokeSessions(eq("JDoe"), nullable(String.class));
   }
 
   /**
@@ -878,6 +929,114 @@ public class UserAccountServiceImplTest {
     order.verify(changePasswordConnector).changePassword("jdoe", "LongEnough1");
     order.verify(userHandler).saveUser(any(), eq(true));
     assertEquals("Janet", createdUser.getFirstName());
+  }
+
+  /**
+   * A password an administrator changed ends every session of the account
+   * once the connector took it, even when it cannot be proven, under the
+   * login as stored; a password the connector refuses ends none
+   */
+  @Test
+  public void testUpdateUserEndsTheSessionsOnceTheConnectorTookThePassword() throws Exception {
+    storedAccount(true);
+    doThrow(new IllegalStateException("refused")).when(changePasswordConnector).changePassword("jdoe", "LongEnough1");
+    assertThrows(IllegalStateException.class,
+                 () -> userAccountService.updateUser(edit("Jane", "Doe", EMAIL, null, true, "LongEnough1"), Locale.ENGLISH, "admin"));
+    verify(sessionRevocationService, never()).revokeSessions(nullable(String.class), nullable(String.class));
+
+    doNothing().when(changePasswordConnector).changePassword("jdoe", "LongEnough1");
+    when(userHandler.authenticate("jdoe", "LongEnough1")).thenReturn(false);
+    assertThrows(UserAccountUpdateException.class,
+                 () -> userAccountService.updateUser(edit("Jane", "Doe", EMAIL, null, true, "LongEnough1"), Locale.ENGLISH, "admin"));
+
+    verify(sessionRevocationService).revokeSessions("jdoe", null);
+  }
+
+  /**
+   * The sessions end once the new password is committed, so that the
+   * revocation follows every sign-in the former password allowed
+   */
+  @Test
+  public void testUpdateUserCommitsThePasswordBeforeTheSessionsEnd() throws Exception {
+    storedAccount(true);
+    when(userHandler.authenticate("jdoe", "LongEnough1")).thenReturn(true);
+    List<String> events = new ArrayList<>();
+    doAnswer(invocation -> events.add("write")).when(changePasswordConnector).changePassword("jdoe", "LongEnough1");
+    userAccountService.onRestart = () -> events.add("commit");
+    doAnswer(invocation -> events.add("revoke")).when(sessionRevocationService).revokeSessions("jdoe", null);
+
+    userAccountService.updateUser(edit("Jane", "Doe", EMAIL, null, true, "LongEnough1"), Locale.ENGLISH, "admin");
+
+    assertEquals(List.of("write", "commit", "revoke"), events.subList(0, events.indexOf("revoke") + 1));
+  }
+
+  /**
+   * A commit that fails still ends the sessions: the password may be stored
+   */
+  @Test
+  public void testUpdateUserEndsTheSessionsWhenTheCommitFails() throws Exception {
+    storedAccount(true);
+    userAccountService.onRestart = () -> {
+      throw new IllegalStateException("restart failed");
+    };
+
+    assertThrows(IllegalStateException.class,
+                 () -> userAccountService.updateUser(edit("Jane", "Doe", EMAIL, null, true, "LongEnough1"), Locale.ENGLISH, "admin"));
+
+    verify(sessionRevocationService).revokeSessions("jdoe", null);
+  }
+
+  /**
+   * Whoever changes their own password and email from the users
+   * administration keeps the session they made the change from
+   */
+  @Test
+  public void testWhoeverChangesTheirOwnPasswordAndEmailKeepsTheirSession() throws Exception {
+    storedAccount(true);
+    when(userHandler.authenticate("jdoe", "LongEnough1")).thenReturn(true);
+
+    userAccountService.updateUser(edit("Jane", "Doe", "jane.new@example.com", null, true, "LongEnough1"),
+                                  Locale.ENGLISH,
+                                  "jdoe",
+                                  "jdoe-session");
+
+    verify(sessionRevocationService, times(2)).revokeSessions("jdoe", "jdoe-session");
+    verify(sessionRevocationService, never()).revokeSessions("jdoe", null);
+  }
+
+  /**
+   * An administrator who changes another account's password and email keeps
+   * none of its sessions
+   */
+  @Test
+  public void testAnAdministratorChangingAnotherAccountKeepsNoneOfItsSessions() throws Exception {
+    storedAccount(true);
+    when(userHandler.authenticate("jdoe", "LongEnough1")).thenReturn(true);
+
+    userAccountService.updateUser(edit("Jane", "Doe", "jane.new@example.com", null, true, "LongEnough1"),
+                                  Locale.ENGLISH,
+                                  "admin",
+                                  "admin-session");
+
+    verify(sessionRevocationService, times(2)).revokeSessions("jdoe", null);
+    verify(sessionRevocationService, never()).revokeSessions(nullable(String.class), eq("admin-session"));
+  }
+
+  /**
+   * A revocation that fails is logged: the changed password and email stay
+   * changed and the update is not reported as failed
+   */
+  @Test
+  public void testUpdateUserGoesOnWhenTheRevocationFails() throws Exception {
+    storedAccount(true);
+    when(userHandler.authenticate("jdoe", "LongEnough1")).thenReturn(true);
+    doThrow(new IllegalStateException("cache down")).when(sessionRevocationService).revokeSessions("jdoe", null);
+
+    userAccountService.updateUser(edit("Jane", "Doe", "jane.new@example.com", null, true, "LongEnough1"), Locale.ENGLISH, "admin");
+
+    assertEquals("jane.new@example.com", createdUser.getEmail());
+    verify(changePasswordConnector).changePassword("jdoe", "LongEnough1");
+    verify(sessionRevocationService, times(2)).revokeSessions("jdoe", null);
   }
 
   /**
@@ -1025,14 +1184,18 @@ public class UserAccountServiceImplTest {
 
   /**
    * The seam of the real transaction restart, which needs a container:
-   * counted instead
+   * counted instead, and observed by the test that needs it
    */
   private static class RestartCountingUserAccountService extends UserAccountServiceImpl {
-    int restarts;
+    int      restarts;
+
+    Runnable onRestart = () -> {
+    };
 
     @Override
     protected void restartTransaction() {
       restarts++;
+      onRestart.run();
     }
   }
 

@@ -218,6 +218,27 @@ public interface UserAccountService {
   void updateUser(UserAccount account, Locale locale, String modifier) throws UserAccountUpdateException;
 
   /**
+   * Updates an existing account as {@link #updateUser(UserAccount, Locale, String)}
+   * does. When the password or the email changes, the sessions of the account
+   * end (SessionRevocationService), except the one the change was made from
+   * when the modifier edits their own account.
+   *
+   * @param account the account as edited, identified by its login
+   * @param locale the locale of the validation messages
+   * @param modifier the login of the user who edits it
+   * @param modifierSessionId the HTTP session id of the request the edit was
+   *          sent from, null when there is none
+   * @throws UserAccountUpdateException as
+   *           {@link #updateUser(UserAccount, Locale, String)} does
+   */
+  default void updateUser(UserAccount account,
+                          Locale locale,
+                          String modifier,
+                          String modifierSessionId) throws UserAccountUpdateException {
+    updateUser(account, locale, modifier);
+  }
+
+  /**
    * Reads the preferred language stored for an account
    *
    * @param username the login of the account
