@@ -638,7 +638,7 @@ public class UIPortlet extends UIApplication {
                                    NoSuchPortletException e) {
     String page = StringUtils.defaultIfBlank(requestURI, "/");
     String site = Objects.toString(siteKey, "");
-    String key = applicationId + "|" + site + "|" + StringUtils.defaultIfBlank(pageReference, page);
+    String key = applicationId + "|" + site + "|" + StringUtils.defaultIfBlank(pageReference, "/");
     if (LOGGED_MISSING_PORTLETS.add(key)) {
       if (PropertyManager.isDevelopping() || LOG.isDebugEnabled()) {
         LOG.warn("Portlet '{}' wasn't found in page '{}' of site '{}'. Continue rendering the page",

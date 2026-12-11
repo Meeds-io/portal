@@ -49,7 +49,7 @@ public class UIPortletMissingPortletLogTest {
     SiteKey site = SiteKey.portal("dw");
 
     assertTrue(UIPortlet.logMissingPortlet(applicationId, site, "portal::dw::home", "home", EXCEPTION));
-    assertTrue(UIPortlet.logMissingPortlet(applicationId, site, "portal::dw::stream", "stream", EXCEPTION));
+    assertTrue(UIPortlet.logMissingPortlet(applicationId, site, "portal::dw::stream", "home", EXCEPTION));
     assertTrue(UIPortlet.logMissingPortlet(applicationId, SiteKey.group("/spaces/s1"), "portal::dw::home", "home", EXCEPTION));
     assertTrue(UIPortlet.logMissingPortlet("removed-webapp/" + UUID.randomUUID(), site, "portal::dw::home", "home", EXCEPTION));
   }
@@ -64,11 +64,12 @@ public class UIPortletMissingPortletLogTest {
   }
 
   @Test
-  public void shouldIdentifyPageByItsSiteAndURIWhenNoPageIsResolved() {
+  public void shouldIdentifyPageAsRootWhenNoPageIsResolved() {
     String applicationId = "removed-webapp/" + UUID.randomUUID();
 
     assertTrue(UIPortlet.logMissingPortlet(applicationId, SiteKey.portal("dw"), null, null, EXCEPTION));
     assertFalse(UIPortlet.logMissingPortlet(applicationId, SiteKey.portal("dw"), null, null, EXCEPTION));
+    assertFalse(UIPortlet.logMissingPortlet(applicationId, SiteKey.portal("dw"), null, "other/uri", EXCEPTION));
     assertTrue(UIPortlet.logMissingPortlet(applicationId, SiteKey.group("/spaces/s1"), null, null, EXCEPTION));
   }
 }
