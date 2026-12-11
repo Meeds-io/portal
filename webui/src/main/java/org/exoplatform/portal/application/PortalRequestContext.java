@@ -501,9 +501,15 @@ public class PortalRequestContext extends WebuiRequestContext {
   }
 
   /**
-   * @return the default language of the requested site, as its name
+   * @return the default language of the requested site, as its name: for a
+   *         site that offers its own languages, the one a visitor with no
+   *         choice and no offered browser language is served
    */
   public String getSiteDefaultLanguage() {
+    LocaleContextInfo localeCtx = getLocaleContextInfo();
+    if (localeCtx.hasSiteLocales()) {
+      return LocaleContextInfo.getLocaleAsString(localeCtx.getPortalLocale());
+    }
     return portalConfig == null || StringUtils.isBlank(portalConfig.getLocale()) ? null :
                                                                                  portalConfig.getLocale().replace('_', '-');
   }

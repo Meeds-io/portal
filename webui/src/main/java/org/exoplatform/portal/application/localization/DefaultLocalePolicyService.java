@@ -157,6 +157,7 @@ public class DefaultLocalePolicyService implements LocalePolicy {
           }
         }
       }
+      // The site's default language, which the context holds only when the site offers it
       Locale siteDefault = context.getPortalLocale();
       return siteDefault != null && siteLocales.contains(siteDefault) ? siteDefault : siteLocales.get(0);
     }

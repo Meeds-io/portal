@@ -39,6 +39,19 @@ import org.exoplatform.portal.mop.SiteType;
 
 public class SiteDAOImpl extends AbstractDAO<SiteEntity> implements SiteDAO {
 
+  /**
+   * The longest wait for a site row's lock, in milliseconds: its holder runs
+   * the work a site property is committed with, and PostgreSQL waits forever
+   * by default (lock_timeout 0). Hibernate applies it as the connection's
+   * lock_timeout on PostgreSQL; InnoDB keeps its own
+   * innodb_lock_wait_timeout. A timed-out writer fails and writes nothing.
+   */
+  static final String              LOCK_TIMEOUT_MILLIS    = "10000";
+
+  static final String              LOCK_TIMEOUT_HINT_NAME = "jakarta.persistence.lock.timeout";
+
+  static final Map<String, Object> LOCK_TIMEOUT_HINT      = Map.of(LOCK_TIMEOUT_HINT_NAME, LOCK_TIMEOUT_MILLIS);
+
   private static final String        SITE_NAME                = "name";
 
   private static final String        SITE_TYPE                = "siteType";
@@ -110,7 +123,7 @@ public class SiteDAOImpl extends AbstractDAO<SiteEntity> implements SiteDAO {
     // The site row is then read from the database instead of the
     // persistence context
     entityManager.detach(entity);
-    return entityManager.find(SiteEntity.class, id, LockModeType.PESSIMISTIC_WRITE);
+    return entityManager.find(SiteEntity.class, id, LockModeType.PESSIMISTIC_WRITE, LOCK_TIMEOUT_HINT);
   }
 
   @Override
@@ -119,6 +132,7 @@ public class SiteDAOImpl extends AbstractDAO<SiteEntity> implements SiteDAO {
                                                               String.class);
     query.setParameter("id", id);
     query.setLockMode(LockModeType.PESSIMISTIC_WRITE);
+    query.setHint(LOCK_TIMEOUT_HINT_NAME, LOCK_TIMEOUT_MILLIS);
     try {
       return query.getSingleResult();
     } catch (NoResultException ex) {

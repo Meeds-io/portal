@@ -31,6 +31,8 @@ import org.mockito.junit.MockitoJUnitRunner;
 import org.exoplatform.container.ExoContainer;
 import org.exoplatform.portal.application.PortalRequestContext;
 import org.exoplatform.services.organization.OrganizationService;
+import org.exoplatform.services.organization.UserProfileHandler;
+import org.exoplatform.services.organization.idm.UserProfileAttributeWriter;
 import org.exoplatform.services.resources.LocaleConfigService;
 import org.exoplatform.services.resources.LocaleContextInfo;
 import org.exoplatform.services.resources.LocalePolicy;
@@ -205,6 +207,30 @@ public class LocalizationLifecycleTest {
       localizationLifecycle.onEndRequest(app, reqCtx);
 
       verify(response).addCookie(argThat(cookie -> "LOCALE".equals(cookie.getName()) && "fr".equals(cookie.getValue())));
+    } finally {
+      RequestContext.setCurrentInstance(null);
+    }
+  }
+
+  @Test
+  public void testProfileLanguageIsWrittenAlone() throws Exception {
+    LocalizationLifecycle localizationLifecycle = new LocalizationLifecycle();
+    localizationLifecycle.onInit(app);
+    RequestContext.setCurrentInstance(reqCtx);
+    try {
+      UserProfileHandler attributeWriter = mock(UserProfileHandler.class,
+                                                withSettings().extraInterfaces(UserProfileAttributeWriter.class));
+      when(organizationService.getUserProfileHandler()).thenReturn(attributeWriter);
+      when(reqCtx.getLocale()).thenReturn(Locale.FRENCH);
+      when(reqCtx.getRemoteUser()).thenReturn("test");
+      when(reqCtx.getAttribute(LocalizationLifecycle.TRANSIENT_LOCALE_ATTR)).thenReturn(null);
+      when(reqCtx.getAttribute(LocalizationLifecycle.SAVE_PROFILE_LOCALE_ATTR)).thenReturn(true);
+
+      localizationLifecycle.onEndRequest(app, reqCtx);
+
+      verify((UserProfileAttributeWriter) attributeWriter).saveAttribute("test", "user.language", "fr");
+      verify(attributeWriter, never()).saveUserProfile(any(), anyBoolean());
+      verify(attributeWriter, never()).findUserProfileByName(anyString());
     } finally {
       RequestContext.setCurrentInstance(null);
     }

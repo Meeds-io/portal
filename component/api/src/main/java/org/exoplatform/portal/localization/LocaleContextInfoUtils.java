@@ -175,9 +175,7 @@ public class LocaleContextInfoUtils {
       return;
     }
     localeCtx.setSiteLocales(siteLocales);
-    if (StringUtils.isNotBlank(site.getLocale())) {
-      localeCtx.setPortalLocale(LocaleContextInfo.getLocale(site.getLocale().replace('-', '_')));
-    }
+    localeCtx.setPortalLocale(getSiteDefaultLocale(site, siteLocales));
     localeCtx.setSiteChoiceLocale(getSiteChoiceLocale(site, request));
   }
 
@@ -200,6 +198,18 @@ public class LocaleContextInfoUtils {
       }
     }
     return locales;
+  }
+
+  /**
+   * @param site a site that offers its own languages
+   * @param siteLocales the languages it offers, not empty
+   * @return the site's own language when it is one of those it offers, else
+   *         the first one it offers
+   */
+  public static Locale getSiteDefaultLocale(PortalConfig site, List<Locale> siteLocales) {
+    Locale siteLocale = StringUtils.isBlank(site.getLocale()) ? null :
+                                                              LocaleContextInfo.getLocale(site.getLocale().replace('-', '_'));
+    return siteLocale != null && siteLocales.contains(siteLocale) ? siteLocale : siteLocales.get(0);
   }
 
   /**

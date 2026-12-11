@@ -104,6 +104,20 @@ public class LocaleContextInfoUtilsTest {
   }
 
   @Test
+  public void testSiteDefaultIsItsFirstLanguageWhenItsOwnIsNotOffered() {
+    when(site.getProperty(LocaleContextInfoUtils.SITE_LANGUAGES_PROPERTY)).thenReturn("fr,de");
+    when(site.getLocale()).thenReturn("en");
+    LocaleContextInfo context = new LocaleContextInfo();
+    LocaleContextInfoUtils.setSiteLocales(context, site, request);
+    assertEquals(Locale.FRENCH, context.getPortalLocale());
+
+    when(site.getLocale()).thenReturn(null);
+    context = new LocaleContextInfo();
+    LocaleContextInfoUtils.setSiteLocales(context, site, request);
+    assertEquals(Locale.FRENCH, context.getPortalLocale());
+  }
+
+  @Test
   public void testSiteWithoutLanguagesLeavesTheContextUnchanged() {
     when(request.getCookies()).thenReturn(new Cookie[] { new Cookie("SITE_LOCALE_12", "fr") });
     LocaleContextInfo context = new LocaleContextInfo();

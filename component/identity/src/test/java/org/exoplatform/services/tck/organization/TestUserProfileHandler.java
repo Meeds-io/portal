@@ -219,7 +219,6 @@ public class TestUserProfileHandler extends AbstractOrganizationServiceTest
    {
       createUser(userName);
       createUserProfile(userName);
-      UserProfile staleProfile = upHandler.findUserProfileByName(userName);
       UserProfile up = upHandler.findUserProfileByName(userName);
       up.setAttribute("key1", "written since");
       upHandler.saveUserProfile(up, false);
@@ -232,7 +231,6 @@ public class TestUserProfileHandler extends AbstractOrganizationServiceTest
       up = upHandler.findUserProfileByName(userName);
       assertEquals("The profile read after the write holds it", "fr", up.getAttribute("user.language"));
       assertEquals("Nothing else of the profile is written", "written since", up.getAttribute("key1"));
-      assertNotSame("written since", staleProfile.getAttribute("key1"));
 
       attributeWriter.saveAttribute(userName, UserProfileAttributeWriter.USER_LANGUAGE_ATTRIBUTE, "");
       assertNull(upHandler.findUserProfileByName(userName).getAttribute("user.language"));

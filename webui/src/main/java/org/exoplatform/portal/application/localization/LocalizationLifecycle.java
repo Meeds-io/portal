@@ -32,6 +32,8 @@ import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 import org.exoplatform.services.organization.OrganizationService;
 import org.exoplatform.services.organization.UserProfile;
+import org.exoplatform.services.organization.UserProfileHandler;
+import org.exoplatform.services.organization.idm.UserProfileAttributeWriter;
 import org.exoplatform.services.resources.LocaleConfig;
 import org.exoplatform.services.resources.LocaleConfigService;
 import org.exoplatform.services.resources.LocaleContextInfo;
@@ -243,6 +245,15 @@ public class LocalizationLifecycle extends BaseComponentPlugin implements Applic
   private void saveLocaleToUserProfile(PortalRequestContext context, Locale loc, String user) {
     RequestLifeCycle.begin(container);
     try {
+      UserProfileHandler userProfileHandler = organizationService.getUserProfileHandler();
+      if (userProfileHandler instanceof UserProfileAttributeWriter attributeWriter) {
+        // The language is written alone: a profile save would write back
+        // every attribute as this request read it
+        attributeWriter.saveAttribute(user,
+                                      UserProfileAttributeWriter.USER_LANGUAGE_ATTRIBUTE,
+                                      LocaleContextInfo.getLocaleAsString(loc));
+        return;
+      }
       // Don't rely on UserProfileLifecycle loaded UserProfile when doing
       // an update to avoid a potential overwrite of other changes
       UserProfile userProfile = loadUserProfile(context);
