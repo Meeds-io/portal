@@ -19,6 +19,7 @@
 package org.exoplatform.services.tck.organization;
 
 import org.exoplatform.services.organization.UserProfile;
+import org.exoplatform.services.organization.idm.UserProfileAttributeWriter;
 import org.exoplatform.services.organization.UserProfileEventListener;
 import org.exoplatform.services.organization.UserProfileEventListenerHandler;
 
@@ -214,6 +215,51 @@ public class TestUserProfileHandler extends AbstractOrganizationServiceTest
    /**
     * Test get listeners.
     */
+   public void testSaveAttributeWritesThatAttributeAlone() throws Exception
+   {
+      createUser(userName);
+      createUserProfile(userName);
+      UserProfile staleProfile = upHandler.findUserProfileByName(userName);
+      UserProfile up = upHandler.findUserProfileByName(userName);
+      up.setAttribute("key1", "written since");
+      upHandler.saveUserProfile(up, false);
+
+      int listenerCalls = listener.preSave + listener.preSaveNew + listener.postSave + listener.postSaveNew;
+      assertTrue(upHandler instanceof UserProfileAttributeWriter);
+      UserProfileAttributeWriter attributeWriter = (UserProfileAttributeWriter) upHandler;
+      attributeWriter.saveAttribute(userName, UserProfileAttributeWriter.USER_LANGUAGE_ATTRIBUTE, "fr");
+
+      up = upHandler.findUserProfileByName(userName);
+      assertEquals("The profile read after the write holds it", "fr", up.getAttribute("user.language"));
+      assertEquals("Nothing else of the profile is written", "written since", up.getAttribute("key1"));
+      assertNotSame("written since", staleProfile.getAttribute("key1"));
+
+      attributeWriter.saveAttribute(userName, UserProfileAttributeWriter.USER_LANGUAGE_ATTRIBUTE, "");
+      assertNull(upHandler.findUserProfileByName(userName).getAttribute("user.language"));
+
+      // No profile listener is called
+      assertEquals(listenerCalls, listener.preSave + listener.preSaveNew + listener.postSave + listener.postSaveNew);
+
+      try
+      {
+         attributeWriter.saveAttribute(userName, "key1", "refused");
+         fail("An attribute that isn't written on its own is refused");
+      }
+      catch (IllegalArgumentException e)
+      {
+         assertEquals("written since", upHandler.findUserProfileByName(userName).getAttribute("key1"));
+      }
+      try
+      {
+         attributeWriter.saveAttribute(newUserName, UserProfileAttributeWriter.USER_LANGUAGE_ATTRIBUTE, "fr");
+         fail("A user that doesn't exist is refused");
+      }
+      catch (Exception e)
+      {
+         assertFalse(e instanceof IllegalArgumentException);
+      }
+   }
+
    public void testGetListeners() throws Exception
    {
       if (upHandler instanceof UserProfileEventListenerHandler)
