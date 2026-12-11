@@ -78,6 +78,7 @@ public interface SiteStorage {
   Container getSharedLayout(String siteName);
 
   List<SiteKey> getSitesKeys(SiteFilter siteFilter);
+
   /**
    * Writes one property of a site, and nothing else of it, then runs the given
    * work, both in one transaction this call begins: either both are

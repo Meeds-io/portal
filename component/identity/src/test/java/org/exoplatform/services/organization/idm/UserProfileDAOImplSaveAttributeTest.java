@@ -95,6 +95,17 @@ public class UserProfileDAOImplSaveAttributeTest {
   }
 
   @Test
+  public void testSaveAttributeWritesTheTimeZoneAlone() throws Exception {
+    userProfileDAO.saveAttribute("john", UserProfileAttributeWriter.USER_TIME_ZONE_ATTRIBUTE, "Europe/Paris");
+
+    ArgumentCaptor<Attribute[]> attributes = ArgumentCaptor.forClass(Attribute[].class);
+    verify(attributesManager).updateAttributes(eq("john"), attributes.capture());
+    assertEquals(1, attributes.getValue().length);
+    assertEquals("user.timeZone", attributes.getValue()[0].getName());
+    assertEquals("Europe/Paris", attributes.getValue()[0].getValue());
+  }
+
+  @Test
   public void testSaveAttributeClearsAnEmptyValue() throws Exception {
     userProfileDAO.saveAttribute("john", UserProfileAttributeWriter.USER_LANGUAGE_ATTRIBUTE, "");
 

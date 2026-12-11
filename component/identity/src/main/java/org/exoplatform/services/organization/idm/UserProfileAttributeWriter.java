@@ -30,7 +30,12 @@ public interface UserProfileAttributeWriter {
   /**
    * Profile attribute holding the user's language
    */
-  String USER_LANGUAGE_ATTRIBUTE = "user.language";
+  String USER_LANGUAGE_ATTRIBUTE  = "user.language";
+
+  /**
+   * Profile attribute holding the user's time zone
+   */
+  String USER_TIME_ZONE_ATTRIBUTE = "user.timeZone";
 
   /**
    * Writes one attribute of a user's profile. No profile listener is called.

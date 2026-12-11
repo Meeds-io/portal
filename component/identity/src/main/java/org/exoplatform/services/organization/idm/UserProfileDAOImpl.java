@@ -48,7 +48,7 @@ public class UserProfileDAOImpl extends AbstractDAOImpl implements UserProfileHa
     /**
      * Profile attributes {@link #saveAttribute(String, String, String)} writes on their own
      */
-    public static final Set<String> SINGLE_WRITE_ATTRIBUTES = Set.of(USER_LANGUAGE_ATTRIBUTE);
+    public static final Set<String> SINGLE_WRITE_ATTRIBUTES = Set.of(USER_LANGUAGE_ATTRIBUTE, USER_TIME_ZONE_ATTRIBUTE);
 
   private static final UserProfile         NOT_FOUND        = new UserProfileImpl();
 
