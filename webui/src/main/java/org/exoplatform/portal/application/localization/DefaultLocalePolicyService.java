@@ -67,8 +67,11 @@ public class DefaultLocalePolicyService implements LocalePolicy {
      * @see LocalePolicy#determineLocale(LocaleContextInfo)
      */
     public Locale determineLocale(LocaleContextInfo context) {
-      if (context.getRequestLocale() != null) {
-        return context.getRequestLocale();
+      Locale requestLocale = getConfiguredLocale(context.getRequestLocale());
+      if (requestLocale != null) {
+        return requestLocale;
+      } else if (context.hasSiteLocales()) {
+        return getSiteLocale(context);
       }
 
       //
@@ -108,6 +111,54 @@ public class DefaultLocalePolicyService implements LocalePolicy {
         }
       }
       return locale;
+    }
+
+    /**
+     * A language asked by the request is accepted only when it is one of the platform's configured ones
+     *
+     * @param locale the language the request asks for, may be null
+     * @return the configured Locale of that name, or null
+     */
+    protected Locale getConfiguredLocale(Locale locale) {
+      if (locale == null) {
+        return null;
+      }
+      String localeName = LocaleContextInfo.getLocaleAsString(locale);
+      return localeConfigService.getLocalConfigs()
+                                .stream()
+                                .map(LocaleConfig::getLocale)
+                                .filter(configured -> localeName.equals(LocaleContextInfo.getLocaleAsString(configured)))
+                                .findFirst()
+                                .orElse(null);
+    }
+
+    /**
+     * Language of a site that rules its own languages: the visitor's stored choice for this site, else the first browser
+     * language the site offers, else the site's default language. The user's profile language is not consulted.
+     *
+     * @param context locale context info holding the site's languages
+     * @return Locale to use, never null
+     */
+    protected Locale getSiteLocale(LocaleContextInfo context) {
+      List<Locale> siteLocales = context.getSiteLocales();
+      Locale choice = context.getSiteChoiceLocale();
+      if (choice != null && siteLocales.contains(choice)) {
+        return choice;
+      }
+      List<Locale> browserLocales = context.getBrowserLocales();
+      if (browserLocales != null) {
+        for (Locale browserLocale : browserLocales) {
+          if (siteLocales.contains(browserLocale)) {
+            return browserLocale;
+          }
+          Locale language = new Locale(browserLocale.getLanguage());
+          if (siteLocales.contains(language)) {
+            return language;
+          }
+        }
+      }
+      Locale siteDefault = context.getPortalLocale();
+      return siteDefault != null && siteLocales.contains(siteDefault) ? siteDefault : siteLocales.get(0);
     }
 
     /**

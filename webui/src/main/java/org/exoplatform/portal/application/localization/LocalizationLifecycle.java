@@ -28,7 +28,6 @@ import org.exoplatform.container.component.BaseComponentPlugin;
 import org.exoplatform.container.component.RequestLifeCycle;
 import org.exoplatform.portal.Constants;
 import org.exoplatform.portal.application.PortalRequestContext;
-import org.exoplatform.portal.localization.LocaleContextInfoUtils;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 import org.exoplatform.services.organization.OrganizationService;
@@ -70,6 +69,13 @@ public class LocalizationLifecycle extends BaseComponentPlugin implements Applic
 
   public static final String SAVE_PROFILE_LOCALE_ATTR = "SaveProfileLocale";
 
+  /**
+   * Set when the request's language comes from its address or from the rule
+   * of a site that offers its own languages: such a language is used for the
+   * request and stored nowhere
+   */
+  public static final String TRANSIENT_LOCALE_ATTR    = "TransientLocale";
+
   private static final Log    LOG                      = ExoLogger.getLogger("portal:LocalizationLifecycle");
 
   private static final String LOCALE_COOKIE            = "LOCALE";
@@ -108,12 +114,13 @@ public class LocalizationLifecycle extends BaseComponentPlugin implements Applic
 
     Locale requestLocale = reqCtx.getRequestLocale();
     HttpServletRequest request = reqCtx.getRequest();
-    LocaleContextInfo localeCtx = LocaleContextInfoUtils.buildLocaleContextInfo(request);
-    localeCtx.setRequestLocale(requestLocale);
-    Locale locale = localePolicy.determineLocale(localeCtx);
+    LocaleContextInfo localeCtx = reqCtx.getLocaleContextInfo();
+    Locale locale = reqCtx.resolveLocale(localePolicy);
     reqCtx.setLocale(locale);
-    if (request.getRemoteUser() != null
-        && (localeCtx.getUserProfileLocale() == null || !Objects.equals(locale, localeCtx.getUserProfileLocale()))) {
+    if (localeCtx.hasSiteLocales() || (requestLocale != null && Objects.equals(locale, requestLocale))) {
+      reqCtx.setAttribute(TRANSIENT_LOCALE_ATTR, true);
+    } else if (request.getRemoteUser() != null
+               && localeCtx.getLocaleIfLangSupported(localeCtx.getUserProfileLocale()) == null) {
       reqCtx.setAttribute(SAVE_PROFILE_LOCALE_ATTR, true);
     }
     resetOrientation(reqCtx, locale);
@@ -131,13 +138,18 @@ public class LocalizationLifecycle extends BaseComponentPlugin implements Applic
     PortalRequestContext reqCtx = PortalRequestContext.getCurrentInstance();
     Locale loc = reqCtx.getLocale();
 
+    if (reqCtx.getAttribute(TRANSIENT_LOCALE_ATTR) != null) {
+      return;
+    }
+
     // if locale changed since previous request
     Locale sessLocale = getPreviousLocale(reqCtx.getRequest());
-    if (reqCtx.getAttribute(SAVE_PROFILE_LOCALE_ATTR) != null
+    boolean saveProfileLocale = reqCtx.getAttribute(SAVE_PROFILE_LOCALE_ATTR) != null;
+    if (saveProfileLocale
         || (loc != null
             && sessLocale != null
             && !loc.equals(sessLocale))) {
-      saveLocale(reqCtx, loc);
+      saveLocale(reqCtx, loc, saveProfileLocale);
       resetOrientation(reqCtx, loc);
       savePreviousLocale(reqCtx, loc);
     } else if (sessLocale == null) {
@@ -185,11 +197,11 @@ public class LocalizationLifecycle extends BaseComponentPlugin implements Applic
     return (lang != null) ? LocaleContextInfo.getLocale(lang) : null;
   }
 
-  private void saveLocale(PortalRequestContext context, Locale loc) {
+  private void saveLocale(PortalRequestContext context, Locale loc, boolean saveProfileLocale) {
     String user = context.getRemoteUser();
     if (StringUtils.isBlank(user)) {
       saveLocaleToCookie(context, loc);
-    } else {
+    } else if (saveProfileLocale) {
       saveLocaleToUserProfile(context, loc, user);
     }
     saveSessionLocale(context, loc);

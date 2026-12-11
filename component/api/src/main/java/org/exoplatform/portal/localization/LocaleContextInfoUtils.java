@@ -29,6 +29,7 @@ import org.exoplatform.container.*;
 import org.exoplatform.container.component.ComponentRequestLifecycle;
 import org.exoplatform.container.component.RequestLifeCycle;
 import org.exoplatform.portal.Constants;
+import org.exoplatform.portal.config.model.PortalConfig;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 import org.exoplatform.services.organization.OrganizationService;
@@ -39,6 +40,18 @@ import org.exoplatform.services.resources.*;
  * This class is used to ease {@link LocaleContextInfo} object build
  */
 public class LocaleContextInfoUtils {
+
+  /**
+   * Site property holding the languages a site offers, in order, as
+   * comma-separated {@link LocaleContextInfo#getLocaleAsString(Locale)} names
+   */
+  public static final String       SITE_LANGUAGES_PROPERTY  = "languages";
+
+  /**
+   * Prefix of the cookie holding a visitor's language choice for a site,
+   * followed by the site's id
+   */
+  public static final String       SITE_LOCALE_COOKIE_PREFIX = "SITE_LOCALE_";
 
   private static final String      LOCALE_COOKIE            = "LOCALE";
 
@@ -126,6 +139,71 @@ public class LocaleContextInfoUtils {
     localeCtx.setUserProfileLocale(getUserPreferredLocale(userId));
     localeCtx.setRemoteUser(userId);
     return localeCtx;
+  }
+
+  /**
+   * Adds to the context what a site that rules its own languages decides with:
+   * the languages it offers, its default one and the visitor's stored choice.
+   * A site without the languages property leaves the context unchanged.
+   *
+   * @param localeCtx {@link LocaleContextInfo} to complete
+   * @param site requested site, may be null
+   * @param request current request, may be null
+   */
+  public static void setSiteLocales(LocaleContextInfo localeCtx, PortalConfig site, HttpServletRequest request) {
+    List<Locale> siteLocales = getSiteLocales(site);
+    if (siteLocales.isEmpty()) {
+      return;
+    }
+    localeCtx.setSiteLocales(siteLocales);
+    if (StringUtils.isNotBlank(site.getLocale())) {
+      localeCtx.setPortalLocale(LocaleContextInfo.getLocale(site.getLocale().replace('-', '_')));
+    }
+    localeCtx.setSiteChoiceLocale(getSiteChoiceLocale(site, request));
+  }
+
+  /**
+   * @param site a site, may be null
+   * @return the languages the site offers among the platform's ones, in the
+   *         site's order; empty when the site has no languages rule
+   */
+  public static List<Locale> getSiteLocales(PortalConfig site) {
+    String languages = site == null ? null : site.getProperty(SITE_LANGUAGES_PROPERTY);
+    if (StringUtils.isBlank(languages)) {
+      return Collections.emptyList();
+    }
+    Set<Locale> supportedLocales = getSupportedLocales();
+    List<Locale> locales = new ArrayList<>();
+    for (String language : StringUtils.split(languages, ',')) {
+      Locale locale = LocaleContextInfo.getLocale(language.trim().replace('-', '_'));
+      if (supportedLocales.contains(locale) && !locales.contains(locale)) {
+        locales.add(locale);
+      }
+    }
+    return locales;
+  }
+
+  /**
+   * @param site a site
+   * @return the name of the cookie holding a visitor's language choice for
+   *         this site
+   */
+  public static String getSiteLocaleCookieName(PortalConfig site) {
+    return SITE_LOCALE_COOKIE_PREFIX + site.getId();
+  }
+
+  private static Locale getSiteChoiceLocale(PortalConfig site, HttpServletRequest request) {
+    Cookie[] cookies = request == null ? null : request.getCookies();
+    if (cookies == null) {
+      return null;
+    }
+    String cookieName = getSiteLocaleCookieName(site);
+    for (Cookie cookie : cookies) {
+      if (cookieName.equals(cookie.getName()) && StringUtils.isNotBlank(cookie.getValue())) {
+        return LocaleContextInfo.getLocale(cookie.getValue().trim().replace('-', '_'));
+      }
+    }
+    return null;
   }
 
   /**

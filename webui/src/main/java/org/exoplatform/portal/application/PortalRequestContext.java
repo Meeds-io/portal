@@ -66,6 +66,9 @@ import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 import org.exoplatform.services.organization.Group;
 import org.exoplatform.services.organization.OrganizationService;
+import org.exoplatform.portal.localization.LocaleContextInfoUtils;
+import org.exoplatform.services.resources.LocaleContextInfo;
+import org.exoplatform.services.resources.LocalePolicy;
 import org.exoplatform.services.resources.Orientation;
 import org.exoplatform.services.resources.ResourceBundleManager;
 import org.exoplatform.web.ControllerContext;
@@ -148,6 +151,10 @@ public class PortalRequestContext extends WebuiRequestContext {
   /** The locale from the request. */
   @Getter
   private final Locale                     requestLocale;
+
+  private LocaleContextInfo                localeContextInfo;
+
+  private Locale                           resolvedLocale;
 
   @Getter
   private final HttpServletRequest         request;
@@ -445,11 +452,45 @@ public class PortalRequestContext extends WebuiRequestContext {
     return userNode;
   }
 
+  /**
+   * @return what the language of this request is decided with: the language
+   *         of its address, the visitor's settings and, for a site that
+   *         offers its own languages, those languages and the visitor's
+   *         choice among them
+   */
+  public LocaleContextInfo getLocaleContextInfo() {
+    if (localeContextInfo == null) {
+      LocaleContextInfo localeCtx = LocaleContextInfoUtils.buildLocaleContextInfo(getRequest());
+      localeCtx.setRequestLocale(requestLocale);
+      LocaleContextInfoUtils.setSiteLocales(localeCtx, portalConfig, getRequest());
+      localeContextInfo = localeCtx;
+    }
+    return localeContextInfo;
+  }
+
+  /**
+   * Decides the language of this request, once: the site model is built with
+   * it, so that page names and navigation labels follow it.
+   *
+   * @param localePolicy the platform's {@link LocalePolicy}
+   * @return the language of this request, null when no policy is available
+   */
+  public Locale resolveLocale(LocalePolicy localePolicy) {
+    if (resolvedLocale == null && localePolicy != null) {
+      resolvedLocale = localePolicy.determineLocale(getLocaleContextInfo());
+    }
+    return resolvedLocale;
+  }
+
   public UserPortalConfig getUserPortalConfig() {
     if (userPortalConfig == null) {
       String portalName = getCurrentPortalSite();
       try {
-        userPortalConfig = portalConfigService.getUserPortalConfig(portalName, getRemoteUser());
+        Locale siteModelLocale = resolveLocale(ExoContainerContext.getService(LocalePolicy.class));
+        userPortalConfig = siteModelLocale == null ? portalConfigService.getUserPortalConfig(portalName, getRemoteUser()) :
+                                                   portalConfigService.getUserPortalConfig(portalName,
+                                                                                           getRemoteUser(),
+                                                                                           siteModelLocale);
       } catch (Exception e) {
         LOG.error("Error retrieving UserPortalConfig with sit {} for user {}", portalName, getRemoteUser(), e);
         return null;

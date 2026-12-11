@@ -18,35 +18,31 @@
  */
 package org.exoplatform.portal.application.localization;
 
-import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.*;
 
 import java.util.Locale;
 
-import static org.mockito.Mockito.*;
-
-import org.junit.AfterClass;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.Mock;
-import org.mockito.MockedStatic;
 import org.mockito.junit.MockitoJUnitRunner;
 
 import org.exoplatform.container.ExoContainer;
 import org.exoplatform.portal.application.PortalRequestContext;
-import org.exoplatform.portal.localization.LocaleContextInfoUtils;
 import org.exoplatform.services.organization.OrganizationService;
 import org.exoplatform.services.resources.LocaleConfigService;
 import org.exoplatform.services.resources.LocaleContextInfo;
 import org.exoplatform.services.resources.LocalePolicy;
 import org.exoplatform.web.application.Application;
+import org.exoplatform.web.application.RequestContext;
 
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
 
 @RunWith(MockitoJUnitRunner.class)
 public class LocalizationLifecycleTest {
-
-  private static final MockedStatic<LocaleContextInfoUtils> LOCALE_CONTEXT_INFO_UTILS = mockStatic(LocaleContextInfoUtils.class);
 
   @Mock
   LocaleContextInfo                                         localeContext;
@@ -72,30 +68,30 @@ public class LocalizationLifecycleTest {
   @Mock
   PortalRequestContext                                      reqCtx;
 
+  @Mock
+  HttpServletResponse                                       response;
+
+  @Mock
+  HttpSession                                               session;
+
   @Before
   public void setup() {
-    LOCALE_CONTEXT_INFO_UTILS.when(() -> LocaleContextInfoUtils.buildLocaleContextInfo(request))
-                             .thenReturn(localeContext);
-    when(app.getApplicationServiceContainer()).thenReturn(container);
-    when(container.getComponentInstanceOfType(LocalePolicy.class)).thenReturn(localePolicy);
-    when(container.getComponentInstanceOfType(LocaleConfigService.class)).thenReturn(localeConfigService);
-    when(container.getComponentInstanceOfType(OrganizationService.class)).thenReturn(organizationService);
-    when(reqCtx.getRequest()).thenReturn(request);
-  }
-
-  @AfterClass
-  public static void afterTestClass() {
-    LOCALE_CONTEXT_INFO_UTILS.close();
+    lenient().when(reqCtx.getLocaleContextInfo()).thenReturn(localeContext);
+    lenient().when(app.getApplicationServiceContainer()).thenReturn(container);
+    lenient().when(container.getComponentInstanceOfType(LocalePolicy.class)).thenReturn(localePolicy);
+    lenient().when(container.getComponentInstanceOfType(LocaleConfigService.class)).thenReturn(localeConfigService);
+    lenient().when(container.getComponentInstanceOfType(OrganizationService.class)).thenReturn(organizationService);
+    lenient().when(reqCtx.getRequest()).thenReturn(request);
   }
 
   @Test
-  public void testSaveLocaleWhenLogin() throws Exception {
+  public void testSaveProfileLocaleOnlyWhenProfileHoldsNoSupportedLanguage() throws Exception {
     LocalizationLifecycle localizationLifecycle = new LocalizationLifecycle();
     localizationLifecycle.onInit(app);
     localizationLifecycle.onStartRequest(app, null);
-    LOCALE_CONTEXT_INFO_UTILS.verifyNoInteractions();
+    verifyNoInteractions(reqCtx);
 
-    when(localePolicy.determineLocale(localeContext)).thenReturn(Locale.FRENCH);
+    when(reqCtx.resolveLocale(localePolicy)).thenReturn(Locale.FRENCH);
     localizationLifecycle.onStartRequest(app, reqCtx);
     verify(reqCtx, never()).setAttribute(anyString(), any());
 
@@ -103,14 +99,115 @@ public class LocalizationLifecycleTest {
     localizationLifecycle.onStartRequest(app, reqCtx);
     verify(reqCtx, times(1)).setAttribute(LocalizationLifecycle.SAVE_PROFILE_LOCALE_ATTR, true);
 
-    when(localePolicy.determineLocale(localeContext)).thenReturn(Locale.ENGLISH);
+    // A profile holding a supported language is left as it is, whatever
+    // language the request resolves to
     when(localeContext.getUserProfileLocale()).thenReturn(Locale.ENGLISH);
+    when(localeContext.getLocaleIfLangSupported(Locale.ENGLISH)).thenReturn(Locale.ENGLISH);
     localizationLifecycle.onStartRequest(app, reqCtx);
     verify(reqCtx, times(1)).setAttribute(LocalizationLifecycle.SAVE_PROFILE_LOCALE_ATTR, true);
+    verify(reqCtx, never()).setAttribute(LocalizationLifecycle.TRANSIENT_LOCALE_ATTR, true);
+  }
 
-    when(localePolicy.determineLocale(localeContext)).thenReturn(Locale.FRENCH);
+  @Test
+  public void testLanguageOfTheAddressIsNotSaved() throws Exception {
+    LocalizationLifecycle localizationLifecycle = new LocalizationLifecycle();
+    localizationLifecycle.onInit(app);
+
+    lenient().when(request.getRemoteUser()).thenReturn("test");
+    when(reqCtx.getRequestLocale()).thenReturn(Locale.FRENCH);
+    when(reqCtx.resolveLocale(localePolicy)).thenReturn(Locale.FRENCH);
     localizationLifecycle.onStartRequest(app, reqCtx);
-    verify(reqCtx, times(2)).setAttribute(LocalizationLifecycle.SAVE_PROFILE_LOCALE_ATTR, true);
+    verify(reqCtx, times(1)).setAttribute(LocalizationLifecycle.TRANSIENT_LOCALE_ATTR, true);
+    verify(reqCtx, never()).setAttribute(LocalizationLifecycle.SAVE_PROFILE_LOCALE_ATTR, true);
+  }
+
+  @Test
+  public void testRefusedLanguageOfTheAddressIsNotTransient() throws Exception {
+    LocalizationLifecycle localizationLifecycle = new LocalizationLifecycle();
+    localizationLifecycle.onInit(app);
+
+    // The address asks for a language the policy refused
+    when(reqCtx.getRequestLocale()).thenReturn(Locale.CHINESE);
+    when(reqCtx.resolveLocale(localePolicy)).thenReturn(Locale.ENGLISH);
+    localizationLifecycle.onStartRequest(app, reqCtx);
+    verify(reqCtx, never()).setAttribute(LocalizationLifecycle.TRANSIENT_LOCALE_ATTR, true);
+  }
+
+  @Test
+  public void testLanguageOfASiteRuleIsNotSaved() throws Exception {
+    LocalizationLifecycle localizationLifecycle = new LocalizationLifecycle();
+    localizationLifecycle.onInit(app);
+
+    lenient().when(request.getRemoteUser()).thenReturn("test");
+    when(localeContext.hasSiteLocales()).thenReturn(true);
+    when(reqCtx.resolveLocale(localePolicy)).thenReturn(Locale.GERMAN);
+    localizationLifecycle.onStartRequest(app, reqCtx);
+    verify(reqCtx, times(1)).setAttribute(LocalizationLifecycle.TRANSIENT_LOCALE_ATTR, true);
+    verify(reqCtx, never()).setAttribute(LocalizationLifecycle.SAVE_PROFILE_LOCALE_ATTR, true);
+  }
+
+  @Test
+  public void testTransientLanguageWritesNoProfileNoCookieNoSession() throws Exception {
+    LocalizationLifecycle localizationLifecycle = new LocalizationLifecycle();
+    localizationLifecycle.onInit(app);
+    RequestContext.setCurrentInstance(reqCtx);
+    try {
+      when(reqCtx.getLocale()).thenReturn(Locale.FRENCH);
+      when(reqCtx.getAttribute(LocalizationLifecycle.TRANSIENT_LOCALE_ATTR)).thenReturn(true);
+      // Even when the two saving triggers are met
+      lenient().when(reqCtx.getAttribute(LocalizationLifecycle.SAVE_PROFILE_LOCALE_ATTR)).thenReturn(true);
+      lenient().when(reqCtx.getRemoteUser()).thenReturn("test");
+      lenient().when(reqCtx.getResponse()).thenReturn(response);
+      lenient().when(request.getSession(false)).thenReturn(session);
+      lenient().when(session.getAttribute("org.gatein.LAST_LOCALE")).thenReturn("en");
+
+      localizationLifecycle.onEndRequest(app, reqCtx);
+
+      verifyNoInteractions(organizationService, response);
+      verify(session, never()).setAttribute(anyString(), any());
+    } finally {
+      RequestContext.setCurrentInstance(null);
+    }
+  }
+
+  @Test
+  public void testChangedLanguageOfAUserWithAProfileLanguageWritesNoProfile() throws Exception {
+    LocalizationLifecycle localizationLifecycle = new LocalizationLifecycle();
+    localizationLifecycle.onInit(app);
+    RequestContext.setCurrentInstance(reqCtx);
+    try {
+      when(reqCtx.getLocale()).thenReturn(Locale.FRENCH);
+      when(reqCtx.getRemoteUser()).thenReturn("test");
+      when(request.getSession(false)).thenReturn(session);
+      when(session.getAttribute("org.gatein.LAST_LOCALE")).thenReturn("en");
+
+      localizationLifecycle.onEndRequest(app, reqCtx);
+
+      verifyNoInteractions(organizationService);
+      verify(session).setAttribute("org.gatein.LOCALE", "fr");
+      verify(session).setAttribute("org.gatein.LAST_LOCALE", "fr");
+    } finally {
+      RequestContext.setCurrentInstance(null);
+    }
+  }
+
+  @Test
+  public void testChangedLanguageOfAVisitorIsKeptInTheLocaleCookie() throws Exception {
+    LocalizationLifecycle localizationLifecycle = new LocalizationLifecycle();
+    localizationLifecycle.onInit(app);
+    RequestContext.setCurrentInstance(reqCtx);
+    try {
+      when(reqCtx.getLocale()).thenReturn(Locale.FRENCH);
+      when(reqCtx.getResponse()).thenReturn(response);
+      when(request.getSession(false)).thenReturn(session);
+      when(session.getAttribute("org.gatein.LAST_LOCALE")).thenReturn("en");
+
+      localizationLifecycle.onEndRequest(app, reqCtx);
+
+      verify(response).addCookie(argThat(cookie -> "LOCALE".equals(cookie.getName()) && "fr".equals(cookie.getValue())));
+    } finally {
+      RequestContext.setCurrentInstance(null);
+    }
   }
 
 }
