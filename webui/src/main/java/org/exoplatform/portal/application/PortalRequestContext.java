@@ -26,6 +26,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.ResourceBundle;
@@ -466,6 +468,44 @@ public class PortalRequestContext extends WebuiRequestContext {
       localeContextInfo = localeCtx;
     }
     return localeContextInfo;
+  }
+
+  /**
+   * @return for a site that offers its own languages, the absolute address of
+   *         the current page in each of them, keyed by language name in the
+   *         site's order; empty for any other site
+   */
+  public Map<String, String> getSiteLanguageURLs() {
+    List<Locale> siteLocales = getLocaleContextInfo().getSiteLocales();
+    if (siteLocales == null || siteLocales.isEmpty()) {
+      return Collections.emptyMap();
+    }
+    Map<String, String> urls = new LinkedHashMap<>();
+    for (Locale siteLocale : siteLocales) {
+      NodeURL url = createURL(NodeURL.TYPE);
+      url.setResource(new NavigationResource(siteKey, nodePath));
+      url.setLocale(siteLocale);
+      url.setSchemeUse(true);
+      url.setAuthorityUse(true);
+      urls.put(LocaleContextInfo.getLocaleAsString(siteLocale), url.toString());
+    }
+    return urls;
+  }
+
+  /**
+   * @return the name of the cookie that keeps a visitor's language choice for
+   *         the requested site
+   */
+  public String getSiteLocaleCookieName() {
+    return portalConfig == null ? null : LocaleContextInfoUtils.getSiteLocaleCookieName(portalConfig);
+  }
+
+  /**
+   * @return the default language of the requested site, as its name
+   */
+  public String getSiteDefaultLanguage() {
+    return portalConfig == null || StringUtils.isBlank(portalConfig.getLocale()) ? null :
+                                                                                 portalConfig.getLocale().replace('_', '-');
   }
 
   /**

@@ -142,6 +142,25 @@ public class LocaleContextInfoUtils {
   }
 
   /**
+   * A language named by a request is used only when it is one of the
+   * platform's configured languages
+   *
+   * @param language a language name, as <code>fr</code>, <code>pt-BR</code>
+   *          or <code>pt_BR</code>, may be null
+   * @return the configured Locale of that name, or null
+   */
+  public static Locale getConfiguredLocale(String language) {
+    if (StringUtils.isBlank(language)) {
+      return null;
+    }
+    String localeName = language.trim().replace('_', '-');
+    return getSupportedLocales().stream()
+                                .filter(locale -> localeName.equals(LocaleContextInfo.getLocaleAsString(locale)))
+                                .findFirst()
+                                .orElse(null);
+  }
+
+  /**
    * Adds to the context what a site that rules its own languages decides with:
    * the languages it offers, its default one and the visitor's stored choice.
    * A site without the languages property leaves the context unchanged.
