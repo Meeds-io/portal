@@ -1293,6 +1293,130 @@ public class TestDataStorage extends AbstractKernelTest {
                getComponent(ContainerDAO.class).find(Long.parseLong(savedContainerId)));
   }
 
+  public void testUpdateSitePropertyWritesThePropertyAndNotifiesOnceCommitted() throws Exception {
+    SiteKey siteKey = SiteKey.portal("sitePropertyWrite");
+    createSite(SiteType.PORTAL, siteKey.getName());
+    restartTransaction();
+    events.clear();
+    List<String> seenByListener = new ArrayList<>();
+    listenerService.addListener(LayoutService.PORTAL_CONFIG_UPDATED, new Listener<Object, PortalConfig>() {
+      @Override
+      public void onEvent(Event<Object, PortalConfig> event) throws Exception {
+        if (siteKey.getName().equals(event.getData().getName())) {
+          seenByListener.add(inAnotherRequest(() -> modelStorage.getPortalConfig(siteKey).getProperties().get("languages")));
+        }
+      }
+    });
+
+    storage_.updateSiteProperty(siteKey, "languages", "en,fr", null);
+    restartTransaction();
+
+    assertEquals("en,fr", storage_.getPortalConfig(siteKey).getProperty("languages"));
+    assertEquals("The listener reads the property as committed", List.of("en,fr"), seenByListener);
+
+    storage_.updateSiteProperty(siteKey, "languages", null, null);
+    restartTransaction();
+    assertNull(storage_.getPortalConfig(siteKey).getProperty("languages"));
+  }
+
+  public void testUpdateSitePropertyIsNotCommittedWhenItsWorkFails() throws Exception {
+    SiteKey siteKey = SiteKey.portal("sitePropertyWorkFails");
+    createSite(SiteType.PORTAL, siteKey.getName());
+    storage_.updateSiteProperty(siteKey, "languages", "en", null);
+    restartTransaction();
+    events.clear();
+
+    assertThrows(IllegalArgumentException.class, () -> storage_.updateSiteProperty(siteKey, "languages", "en,fr", () -> {
+      throw new IllegalArgumentException("work fails");
+    }));
+    restartTransaction();
+
+    assertEquals("en", inAnotherRequest(() -> modelStorage.getPortalConfig(siteKey).getProperties().get("languages")));
+    assertEquals("en", storage_.getPortalConfig(siteKey).getProperty("languages"));
+    assertEquals("Nothing is notified of a write that was not committed",
+                 0,
+                 events.stream().filter(event -> event.getEventName().equals(LayoutService.PORTAL_CONFIG_UPDATED)).count());
+  }
+
+  public void testUpdateSitePropertyCommitsItsWorkWithIt() throws Exception {
+    SiteKey siteKey = SiteKey.portal("sitePropertyWithWork");
+    SiteKey otherSiteKey = SiteKey.portal("sitePropertyWithWorkOther");
+    createSite(SiteType.PORTAL, siteKey.getName());
+    createSite(SiteType.PORTAL, otherSiteKey.getName());
+    restartTransaction();
+
+    // The site doesn't exist: the work isn't run
+    boolean[] workRun = new boolean[1];
+    assertThrows(IllegalStateException.class,
+                 () -> storage_.updateSiteProperty(SiteKey.portal("sitePropertyNoSuchSite"),
+                                                   "languages",
+                                                   "en,fr",
+                                                   () -> workRun[0] = true));
+    assertFalse(workRun[0]);
+    restartTransaction();
+
+    storage_.updateSiteProperty(siteKey,
+                                "languages",
+                                "en,fr",
+                                () -> modelStorage.saveProperty(otherSiteKey, "consent", "written by the work", null));
+    restartTransaction();
+    assertEquals("en,fr", storage_.getPortalConfig(siteKey).getProperty("languages"));
+    assertEquals("written by the work", storage_.getPortalConfig(otherSiteKey).getProperty("consent"));
+
+    // The work wrote, then failed: neither write is committed
+    assertThrows(IllegalArgumentException.class, () -> storage_.updateSiteProperty(siteKey, "languages", "de", () -> {
+      modelStorage.saveProperty(otherSiteKey, "consent", "rolled back", null);
+      throw new IllegalArgumentException("work fails after its write");
+    }));
+    restartTransaction();
+    assertEquals("en,fr", inAnotherRequest(() -> modelStorage.getPortalConfig(siteKey).getProperties().get("languages")));
+    assertEquals("written by the work",
+                 inAnotherRequest(() -> modelStorage.getPortalConfig(otherSiteKey).getProperties().get("consent")));
+  }
+
+  public void testUpdateSitePropertyRefusesAnotherPropertyAndAnActiveTransaction() throws Exception {
+    SiteKey siteKey = SiteKey.portal("sitePropertyRefusals");
+    createSite(SiteType.PORTAL, siteKey.getName());
+    restartTransaction();
+
+    assertThrows(IllegalArgumentException.class, () -> storage_.updateSiteProperty(siteKey, "label", "other", null));
+
+    EntityManager entityManager = getComponent(EntityManagerService.class).getEntityManager();
+    entityManager.getTransaction().begin();
+    try {
+      assertThrows(IllegalStateException.class, () -> storage_.updateSiteProperty(siteKey, "languages", "en,fr", null));
+    } finally {
+      entityManager.getTransaction().rollback();
+    }
+    restartTransaction();
+    assertNull(storage_.getPortalConfig(siteKey).getProperty("languages"));
+  }
+
+  public void testSaveSiteKeepsThePropertiesWrittenOnTheirOwn() throws Exception {
+    SiteKey siteKey = SiteKey.portal("sitePropertyKept");
+    createSite(SiteType.PORTAL, siteKey.getName());
+    storage_.updateSiteProperty(siteKey, "consent", "stored", null);
+    restartTransaction();
+
+    // A site read before the property writes, saved after them
+    PortalConfig staleSite = storage_.getPortalConfig(siteKey);
+    staleSite.setProperty("consent", "stale");
+    staleSite.setProperty("languages", "stale");
+    staleSite.setProperty("anyOther", "saved");
+    inAnotherRequest(() -> {
+      storage_.updateSiteProperty(siteKey, "languages", "en,fr", null);
+      storage_.updateSiteProperty(siteKey, "consent", null, null);
+      return null;
+    });
+    storage_.save(staleSite);
+    restartTransaction();
+
+    PortalConfig site = storage_.getPortalConfig(siteKey);
+    assertEquals("A property written on its own is kept as stored", "en,fr", site.getProperty("languages"));
+    assertNull("A property removed on its own stays removed", site.getProperty("consent"));
+    assertEquals("Any other property is saved with the site", "saved", site.getProperty("anyOther"));
+  }
+
   private String addPageContainerInAnotherRequest(PageKey pageKey) throws Exception {
     return inAnotherRequest(() -> {
       Page page = pageService.getPage(pageKey);

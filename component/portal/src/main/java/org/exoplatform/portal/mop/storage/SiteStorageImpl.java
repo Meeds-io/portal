@@ -34,6 +34,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.apache.commons.collections.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -75,6 +76,12 @@ import org.exoplatform.upload.UploadService;
 import io.meeds.common.ContainerTransactional;
 
 public class SiteStorageImpl implements SiteStorage {
+
+  /**
+   * Site properties written one at a time by {@link #saveProperty}, each
+   * under the site row's lock, and left as stored by a whole-site save
+   */
+  public static final Set<String> SINGLE_WRITE_PROPERTIES = Set.of("consent", "languages", "mobileOrder");
 
   private static final String  DEFAULT_SHAREDLAYOUT_PATH = "war:/conf/portal/portal/sharedlayout.xml";   // NOSONAR
 
@@ -166,9 +173,34 @@ public class SiteStorageImpl implements SiteStorage {
     if (config.isLayoutUnresolved()) {
       LOG.warn("The layout of site {} wasn't resolved when the site was read, the stored layout is kept", siteKey);
     }
+    String storedProperties = siteDAO.findPropertiesForUpdate(entity.getId());
     buildSiteEntity(entity, config, config.isLayoutUnresolved());
+    entity.setProperties(keepSingleWriteProperties(entity.getProperties(), storedProperties));
     entity = siteDAO.update(entity);
     savePermissions(entity.getId(), config);
+  }
+
+  @Override
+  @ContainerTransactional(atomic = true)
+  public void saveProperty(SiteKey siteKey, String name, String value, Runnable work) {
+    SiteEntity entity = siteDAO.findByKey(siteKey);
+    if (entity != null) {
+      entity = siteDAO.findForUpdate(entity.getId());
+    }
+    if (entity == null) {
+      throw new IllegalStateException("Cannot update the property " + name + " of site " + siteKey + " that does not exist");
+    }
+    JSONObject properties = parseProperties(entity.getProperties());
+    if (value == null) {
+      properties.remove(name);
+    } else {
+      properties.put(name, value);
+    }
+    entity.setProperties(properties.toJSONString());
+    siteDAO.update(entity);
+    if (work != null) {
+      work.run();
+    }
   }
 
   @Override
@@ -308,6 +340,31 @@ public class SiteStorageImpl implements SiteStorage {
     return siteDAO.findSitesKeys(siteFilter);
   }
 
+
+  /**
+   * A whole-site save comes from a site read earlier, which may predate the
+   * last write of a property that only {@link #saveProperty} writes: those
+   * properties are taken from the stored row, never from the site saved.
+   */
+  @SuppressWarnings("unchecked")
+  private String keepSingleWriteProperties(String savedProperties, String storedProperties) {
+    JSONObject saved = parseProperties(savedProperties);
+    JSONObject stored = parseProperties(storedProperties);
+    for (String name : SINGLE_WRITE_PROPERTIES) {
+      Object value = stored.get(name);
+      if (value == null) {
+        saved.remove(name);
+      } else {
+        saved.put(name, value);
+      }
+    }
+    return saved.toJSONString();
+  }
+
+  private JSONObject parseProperties(String properties) {
+    JSONObject jsonObject = StringUtils.isBlank(properties) ? null : parseJsonObject(properties);
+    return jsonObject == null ? new JSONObject() : jsonObject;
+  }
 
   private void buildSiteEntity(SiteEntity entity, PortalData config, boolean keepStoredLayout) {
     entity.setDescription(config.getDescription());

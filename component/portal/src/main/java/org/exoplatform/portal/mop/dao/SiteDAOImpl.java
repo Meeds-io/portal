@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.NoResultException;
 import jakarta.persistence.TypedQuery;
 
@@ -92,6 +93,32 @@ public class SiteDAOImpl extends AbstractDAO<SiteEntity> implements SiteDAO {
 
     query.setParameter(SITE_TYPE, siteKey.getType());
     query.setParameter(SITE_NAME, siteKey.getName());
+    try {
+      return query.getSingleResult();
+    } catch (NoResultException ex) {
+      return null;
+    }
+  }
+
+  @Override
+  public SiteEntity findForUpdate(Long id) {
+    EntityManager entityManager = getEntityManager();
+    SiteEntity entity = entityManager.find(SiteEntity.class, id);
+    if (entity == null) {
+      return null;
+    }
+    // The site row is then read from the database instead of the
+    // persistence context
+    entityManager.detach(entity);
+    return entityManager.find(SiteEntity.class, id, LockModeType.PESSIMISTIC_WRITE);
+  }
+
+  @Override
+  public String findPropertiesForUpdate(Long id) {
+    TypedQuery<String> query = getEntityManager().createQuery("SELECT s.properties FROM GateInSite s WHERE s.id = :id",
+                                                              String.class);
+    query.setParameter("id", id);
+    query.setLockMode(LockModeType.PESSIMISTIC_WRITE);
     try {
       return query.getSingleResult();
     } catch (NoResultException ex) {

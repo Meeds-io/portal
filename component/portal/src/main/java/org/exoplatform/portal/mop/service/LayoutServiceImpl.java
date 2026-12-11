@@ -60,6 +60,9 @@ import org.exoplatform.portal.mop.page.PageContext;
 import org.exoplatform.portal.mop.page.PageKey;
 import org.exoplatform.portal.mop.storage.LayoutStorage;
 import org.exoplatform.portal.mop.storage.PageStorage;
+import org.exoplatform.portal.mop.storage.SiteStorageImpl;
+import org.exoplatform.commons.persistence.impl.EntityManagerService;
+import jakarta.persistence.EntityManager;
 import org.exoplatform.portal.mop.storage.SiteStorage;
 import org.exoplatform.portal.pom.data.ModelChange;
 import org.exoplatform.portal.pom.data.ModelData;
@@ -189,6 +192,18 @@ public class LayoutServiceImpl implements LayoutService {
   public void save(PortalConfig config) {
     siteStorage.save(config);
     broadcastEvent(PORTAL_CONFIG_UPDATED, config);
+  }
+
+  @Override
+  public void updateSiteProperty(SiteKey siteKey, String name, String value, Runnable work) {
+    if (!SiteStorageImpl.SINGLE_WRITE_PROPERTIES.contains(name)) {
+      throw new IllegalArgumentException("Site property " + name + " isn't one written on its own");
+    } else if (isTransactionActive()) {
+      throw new IllegalStateException("Site property " + name + " of " + siteKey
+          + " can't be written inside a transaction already active");
+    }
+    siteStorage.saveProperty(siteKey, name, value, work);
+    broadcastEvent(PORTAL_CONFIG_UPDATED, getPortalConfig(siteKey));
   }
 
   @Override
@@ -590,6 +605,13 @@ public class LayoutServiceImpl implements LayoutService {
         return list;
       }
     }
+  }
+
+  private boolean isTransactionActive() {
+    EntityManagerService entityManagerService = portalContainer == null ? null :
+                                                                        portalContainer.getComponentInstanceOfType(EntityManagerService.class);
+    EntityManager entityManager = entityManagerService == null ? null : entityManagerService.getEntityManager();
+    return entityManager != null && entityManager.getTransaction().isActive();
   }
 
   protected void broadcastEvent(String eventName, Object data) {
