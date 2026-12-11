@@ -23,8 +23,11 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.Locale;
 import java.util.ResourceBundle;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -39,8 +42,11 @@ import org.mockito.junit.MockitoJUnitRunner;
 
 import org.exoplatform.commons.utils.ExpressionUtil;
 import org.exoplatform.container.ExoContainer;
+import org.exoplatform.container.ExoContainerContext;
 import org.exoplatform.portal.application.PortalRequestContext;
+import org.exoplatform.portal.config.UserPortalConfig;
 import org.exoplatform.portal.config.UserPortalConfigService;
+import org.exoplatform.portal.mop.SiteType;
 import org.exoplatform.portal.mop.page.PageContext;
 import org.exoplatform.portal.mop.page.PageState;
 import org.exoplatform.portal.mop.user.UserNode;
@@ -105,4 +111,30 @@ public class PortalRequestContextTest extends TestCase {
     assertEquals("otherTest", prc.getTitle());
 
   }
+
+  /**
+   * The site model, which holds the page names and the navigation labels, is
+   * built in the language resolved for the request, the one the localization
+   * lifecycle then sets
+   */
+  @Test
+  public void testSiteModelIsBuiltInTheLanguageOfTheRequest() throws Exception {
+    PortalRequestContext prc = mock(PortalRequestContext.class);
+    UserPortalConfigService configService = mock(UserPortalConfigService.class);
+    PortalRequestContext.portalConfigService = configService;
+    UserPortalConfig frenchModel = mock(UserPortalConfig.class);
+    UserPortalConfig defaultModel = mock(UserPortalConfig.class);
+    when(configService.getUserPortalConfig("site", "john", Locale.FRENCH)).thenReturn(frenchModel);
+    when(configService.getUserPortalConfig("site", "john")).thenReturn(defaultModel);
+    when(prc.getSiteType()).thenReturn(SiteType.PORTAL);
+    when(prc.getSiteName()).thenReturn("site");
+    when(prc.getRemoteUser()).thenReturn("john");
+    when(prc.getUserPortalConfig()).thenCallRealMethod();
+    try (MockedStatic<ExoContainerContext> containerContext = mockStatic(ExoContainerContext.class)) {
+      when(prc.resolveLocale(any())).thenReturn(Locale.FRENCH);
+      assertSame(frenchModel, prc.getUserPortalConfig());
+      verify(configService, never()).getUserPortalConfig("site", "john");
+    }
+  }
+
 }

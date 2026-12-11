@@ -150,14 +150,27 @@ public class LocaleContextInfoUtils {
    * @return the configured Locale of that name, or null
    */
   public static Locale getConfiguredLocale(String language) {
-    if (StringUtils.isBlank(language)) {
+    return getConfiguredLocale(language, getSupportedLocales());
+  }
+
+  /**
+   * The one rule accepting a language name: it is the name of one of the
+   * given configured languages
+   *
+   * @param language a language name, as <code>fr</code>, <code>pt-BR</code>
+   *          or <code>pt_BR</code>, may be null
+   * @param configuredLocales the platform's configured languages
+   * @return the configured Locale of that name, or null
+   */
+  public static Locale getConfiguredLocale(String language, Collection<Locale> configuredLocales) {
+    if (StringUtils.isBlank(language) || configuredLocales == null) {
       return null;
     }
     String localeName = language.trim().replace('_', '-');
-    return getSupportedLocales().stream()
-                                .filter(locale -> localeName.equals(LocaleContextInfo.getLocaleAsString(locale)))
-                                .findFirst()
-                                .orElse(null);
+    return configuredLocales.stream()
+                            .filter(locale -> localeName.equals(LocaleContextInfo.getLocaleAsString(locale)))
+                            .findFirst()
+                            .orElse(null);
   }
 
   /**
@@ -177,6 +190,11 @@ public class LocaleContextInfoUtils {
     localeCtx.setSiteLocales(siteLocales);
     localeCtx.setPortalLocale(getSiteDefaultLocale(site, siteLocales));
     localeCtx.setSiteChoiceLocale(getSiteChoiceLocale(site, request));
+    if (request != null && StringUtils.isBlank(request.getHeader("Accept-Language"))) {
+      // A request that names no language gets the server's own from the
+      // servlet container: it isn't a visitor's language
+      localeCtx.setBrowserLocales(null);
+    }
   }
 
   /**

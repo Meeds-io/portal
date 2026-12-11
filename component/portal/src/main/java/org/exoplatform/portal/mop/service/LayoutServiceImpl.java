@@ -60,7 +60,6 @@ import org.exoplatform.portal.mop.page.PageContext;
 import org.exoplatform.portal.mop.page.PageKey;
 import org.exoplatform.portal.mop.storage.LayoutStorage;
 import org.exoplatform.portal.mop.storage.PageStorage;
-import org.exoplatform.portal.mop.storage.SiteStorageImpl;
 import org.exoplatform.commons.persistence.impl.EntityManagerService;
 import jakarta.persistence.EntityManager;
 import org.exoplatform.portal.mop.storage.SiteStorage;
@@ -196,7 +195,7 @@ public class LayoutServiceImpl implements LayoutService {
 
   @Override
   public void updateSiteProperty(SiteKey siteKey, String name, String value, Runnable work) {
-    if (!SiteStorageImpl.SINGLE_WRITE_PROPERTIES.contains(name)) {
+    if (!SiteStorage.SINGLE_WRITE_PROPERTIES.contains(name)) {
       throw new IllegalArgumentException("Site property " + name + " isn't one written on its own");
     } else if (isTransactionActive()) {
       throw new IllegalStateException("Site property " + name + " of " + siteKey

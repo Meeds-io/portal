@@ -26,6 +26,7 @@ import java.util.stream.Collectors;
 import org.apache.commons.lang3.StringUtils;
 
 import org.exoplatform.container.xml.InitParams;
+import org.exoplatform.portal.localization.LocaleContextInfoUtils;
 import org.exoplatform.services.resources.LocaleConfig;
 import org.exoplatform.services.resources.LocaleConfigService;
 import org.exoplatform.services.resources.LocaleContextInfo;
@@ -123,18 +124,17 @@ public class DefaultLocalePolicyService implements LocalePolicy {
       if (locale == null) {
         return null;
       }
-      String localeName = LocaleContextInfo.getLocaleAsString(locale);
-      return localeConfigService.getLocalConfigs()
-                                .stream()
-                                .map(LocaleConfig::getLocale)
-                                .filter(configured -> localeName.equals(LocaleContextInfo.getLocaleAsString(configured)))
-                                .findFirst()
-                                .orElse(null);
+      return LocaleContextInfoUtils.getConfiguredLocale(LocaleContextInfo.getLocaleAsString(locale),
+                                                        localeConfigService.getLocalConfigs()
+                                                                           .stream()
+                                                                           .map(LocaleConfig::getLocale)
+                                                                           .toList());
     }
 
     /**
      * Language of a site that rules its own languages: the visitor's stored choice for this site, else the first browser
-     * language the site offers, else the site's default language. The user's profile language is not consulted.
+     * language the site offers, else the site's default language. The user's profile language is not consulted, and the
+     * browser's languages always are, whatever a policy does with them elsewhere.
      *
      * @param context locale context info holding the site's languages
      * @return Locale to use, never null

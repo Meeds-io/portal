@@ -77,12 +77,6 @@ import io.meeds.common.ContainerTransactional;
 
 public class SiteStorageImpl implements SiteStorage {
 
-  /**
-   * Site properties written one at a time by {@link #saveProperty}, each
-   * under the site row's lock, and left as stored by a whole-site save
-   */
-  public static final Set<String> SINGLE_WRITE_PROPERTIES = Set.of("consent", "languages", "mobileOrder");
-
   private static final String  DEFAULT_SHAREDLAYOUT_PATH = "war:/conf/portal/portal/sharedlayout.xml";   // NOSONAR
 
   private static final String  IMPORTED_STATUS           = Status.class.getName();

@@ -122,6 +122,7 @@
               <include>org/exoplatform/services/organization/externalstore/Test*.java</include>
               <include>org/exoplatform/services/organization/externalstore/jpa/Test*.java</include>
               <include>org/exoplatform/services/organization/idm/ldap/*Test.java</include>
+              <include>org/exoplatform/services/organization/idm/UserProfileDAOImplSaveAttributeTest.java</include>
               <include>org/picketlink/idm/impl/store/ldap/*Test.java</include>
             </includes>
             <excludes>

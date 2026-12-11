@@ -213,7 +213,7 @@ public class TestUserProfileHandler extends AbstractOrganizationServiceTest
    }
 
    /**
-    * Test get listeners.
+    * Test the write of one attribute alone.
     */
    public void testSaveAttributeWritesThatAttributeAlone() throws Exception
    {
@@ -258,6 +258,9 @@ public class TestUserProfileHandler extends AbstractOrganizationServiceTest
       }
    }
 
+   /**
+    * Test get listeners.
+    */
    public void testGetListeners() throws Exception
    {
       if (upHandler instanceof UserProfileEventListenerHandler)

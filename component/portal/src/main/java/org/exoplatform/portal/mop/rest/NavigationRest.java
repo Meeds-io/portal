@@ -181,7 +181,7 @@ public class NavigationRest implements ResourceContainer {
                                          @DefaultValue("false")
                                          @QueryParam("expandBreadcrumb")
                                          boolean expandBreadcrumb,
-                                         @Parameter(description = "Language of the labels, one of the platform's languages; the user's own language when absent or unknown")
+                                         @Parameter(description = "Language of the labels, one of the platform's languages; the user's own language, or the platform's default one for an anonymous caller, when absent or unknown")
                                          @QueryParam("lang")
                                          String lang) {
     // this function return nodes and not navigations

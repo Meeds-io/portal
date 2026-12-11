@@ -1,7 +1,7 @@
 /**
  * This file is part of the Meeds project (https://meeds.io/).
  *
- * Copyright (C) 2020 - 2026 Meeds Association contact@meeds.io
+ * Copyright (C) 2026 Meeds Association contact@meeds.io
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -115,6 +115,23 @@ public class LocaleContextInfoUtilsTest {
     context = new LocaleContextInfo();
     LocaleContextInfoUtils.setSiteLocales(context, site, request);
     assertEquals(Locale.FRENCH, context.getPortalLocale());
+  }
+
+  @Test
+  public void testRequestNamingNoLanguageBringsNoBrowserLanguage() {
+    when(site.getProperty(LocaleContextInfoUtils.SITE_LANGUAGES_PROPERTY)).thenReturn("fr,en");
+    LocaleContextInfo context = new LocaleContextInfo();
+    // What a servlet container answers for a request without the header: its own language
+    context.setBrowserLocales(List.of(Locale.ENGLISH));
+    when(request.getHeader("Accept-Language")).thenReturn(null);
+    LocaleContextInfoUtils.setSiteLocales(context, site, request);
+    assertNull(context.getBrowserLocales());
+
+    context = new LocaleContextInfo();
+    context.setBrowserLocales(List.of(Locale.ENGLISH));
+    when(request.getHeader("Accept-Language")).thenReturn("en");
+    LocaleContextInfoUtils.setSiteLocales(context, site, request);
+    assertEquals(List.of(Locale.ENGLISH), context.getBrowserLocales());
   }
 
   @Test

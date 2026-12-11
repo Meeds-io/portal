@@ -19,6 +19,7 @@
 package org.exoplatform.portal.mop.storage;
 
 import java.util.List;
+import java.util.Set;
 
 import org.exoplatform.portal.config.model.Container;
 import org.exoplatform.portal.config.model.PortalConfig;
@@ -30,6 +31,13 @@ import org.exoplatform.portal.pom.data.PortalData;
 import org.exoplatform.portal.pom.data.PortalKey;
 
 public interface SiteStorage {
+
+  /**
+   * Site properties written one at a time by
+   * {@link #saveProperty(SiteKey, String, String, Runnable)}, each under the
+   * site row's lock, and left as stored by a whole-site save
+   */
+  Set<String> SINGLE_WRITE_PROPERTIES = Set.of("consent", "languages", "mobileOrder");
 
   void create(PortalConfig config);
 
