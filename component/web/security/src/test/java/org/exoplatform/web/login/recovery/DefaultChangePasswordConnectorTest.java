@@ -85,6 +85,55 @@ public class DefaultChangePasswordConnectorTest {
 
   }
   
+  /**
+   * Once the password is saved, a deletion of tokens that fails is logged and
+   * does not fail the change: a connector that throws stored nothing, which is
+   * what its callers rely on to end the user's sessions
+   */
+  @Test
+  public void testATokenDeletionFailureAfterThePasswordIsSavedDoesNotFailTheChange() throws Exception {
+    UserDAOImpl userHandler = internalUserHandler();
+    Mockito.doThrow(new IllegalStateException("token store down"))
+           .when(cookieTokenService)
+           .deleteTokensByUsernameAndType("utest", "");
+
+    connector().changePassword("utest", "newPassword");
+
+    ArgumentCaptor<User> saved = ArgumentCaptor.forClass(User.class);
+    Mockito.verify(userHandler, Mockito.times(1)).saveUser(saved.capture(), Mockito.anyBoolean());
+    Assert.assertEquals("newPassword", saved.getValue().getPassword());
+    // The other deletion is attempted all the same
+    Mockito.verify(cookieTokenService, Mockito.times(1)).deleteTokensByUsernameAndType("utest", CookieTokenService.ONBOARD_TOKEN);
+  }
+
+  @Test
+  public void testAnOnboardingLinkDeletionFailureAfterThePasswordIsSavedDoesNotFailTheChange() throws Exception {
+    UserDAOImpl userHandler = internalUserHandler();
+    Mockito.doThrow(new IllegalStateException("token store down"))
+           .when(cookieTokenService)
+           .deleteTokensByUsernameAndType("utest", CookieTokenService.ONBOARD_TOKEN);
+
+    connector().changePassword("utest", "newPassword");
+
+    Mockito.verify(userHandler, Mockito.times(1)).saveUser(any(), Mockito.anyBoolean());
+    Mockito.verify(cookieTokenService, Mockito.times(1)).deleteTokensByUsernameAndType("utest", "");
+  }
+
+  /**
+   * A password that cannot be saved is thrown, and no token is deleted
+   */
+  @Test
+  public void testAFailureToSaveThePasswordIsThrownAndNoTokenIsDeleted() throws Exception {
+    UserDAOImpl userHandler = internalUserHandler();
+    IllegalStateException failure = new IllegalStateException("IDM down");
+    Mockito.doThrow(failure).when(userHandler).saveUser(any(), Mockito.anyBoolean());
+
+    Exception thrown = Assert.assertThrows(Exception.class, () -> connector().changePassword("utest", "newPassword"));
+
+    Assert.assertSame(failure, thrown);
+    Mockito.verify(cookieTokenService, Mockito.never()).deleteTokensByUsernameAndType(any(), any());
+  }
+
   @Test
   public void testChangePasswordFromExternalStoreAndNotAllowed() throws Exception {
     User userTest = new UserImpl("utest");
@@ -118,5 +167,18 @@ public class DefaultChangePasswordConnectorTest {
     // we should not save his password
     Mockito.verify(userHandler, Mockito.times(0)).saveUser(any(), Mockito.anyBoolean());
     Mockito.verify(cookieTokenService, Mockito.times(0)).deleteTokensByUsernameAndType("utest", "");
+  }
+
+  private UserDAOImpl internalUserHandler() throws Exception {
+    User user = new UserImpl("utest");
+    user.setOriginatingStore(OrganizationService.INTERNAL_STORE);
+    UserDAOImpl userHandler = Mockito.mock(UserDAOImpl.class);
+    Mockito.when(userHandler.findUserByName("utest", UserStatus.ANY)).thenReturn(user);
+    Mockito.when(organizationService.getUserHandler()).thenReturn(userHandler);
+    return userHandler;
+  }
+
+  private DefaultChangePasswordConnector connector() {
+    return new DefaultChangePasswordConnector(new InitParams(), organizationService, cookieTokenService);
   }
 }

@@ -30,6 +30,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.exoplatform.container.component.ComponentRequestLifecycle;
 import org.exoplatform.container.component.RequestLifeCycle;
 import org.exoplatform.container.web.AbstractFilter;
+import org.exoplatform.services.cache.CacheService;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 import org.exoplatform.services.organization.OrganizationService;
@@ -53,11 +54,17 @@ public class CacheUserProfileFilter extends AbstractFilter {
         try {
             OrganizationService orgService = getContainer().getComponentInstanceOfType(OrganizationService.class);
             ConversationRegistry conversationRegistry = getContainer().getComponentInstanceOfType(ConversationRegistry.class);
+            CacheService cacheService = getContainer().getComponentInstanceOfType(CacheService.class);
             if (UserSessionGuard.endSessionOfAGoneUser((HttpServletRequest) request,
                                                        (HttpServletResponse) response,
                                                        state,
                                                        orgService,
-                                                       conversationRegistry)) {
+                                                       conversationRegistry)
+                || UserSessionGuard.endRevokedSession((HttpServletRequest) request,
+                                                      (HttpServletResponse) response,
+                                                      state,
+                                                      conversationRegistry,
+                                                      cacheService)) {
                 return;
             }
         } catch (Exception e) {

@@ -53,6 +53,7 @@ import org.apache.commons.lang3.StringUtils;
 
 import org.exoplatform.commons.utils.ListAccess;
 import org.exoplatform.container.ExoContainerContext;
+import org.exoplatform.container.component.RequestLifeCycle;
 import org.exoplatform.portal.config.UserACL;
 import org.exoplatform.portal.rest.model.MembershipRestEntity;
 import org.exoplatform.portal.rest.model.UserRestEntity;
@@ -72,6 +73,7 @@ import org.exoplatform.services.security.Identity;
 import org.exoplatform.web.login.recovery.ChangePasswordConnector;
 import org.exoplatform.web.login.recovery.PasswordRecoveryService;
 
+import io.meeds.portal.security.service.SessionRevocationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -80,6 +82,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpSession;
 
 @Path("v1/users")
 @Tag(name = "v1/users", description = "Manage User operations")
@@ -128,6 +131,8 @@ public class UserRestResourcesV1 implements ResourceContainer {
   private PasswordRecoveryService        passwordRecoveryService;
 
   private UserAccountService             userAccountService;
+
+  private SessionRevocationService       sessionRevocationService;
 
   public UserRestResourcesV1(OrganizationService organizationService,
                              UserSearchService userSearchService,
@@ -345,7 +350,10 @@ public class UserRestResourcesV1 implements ResourceContainer {
     account.setLanguage(userEntity.getLanguage());
     account.setEnabled(userEntity.isEnabled());
     try {
-      getUserAccountService().updateUser(account, request == null ? Locale.ENGLISH : request.getLocale(), getCurrentUsername());
+      getUserAccountService().updateUser(account,
+                                         request == null ? Locale.ENGLISH : request.getLocale(),
+                                         getCurrentUsername(),
+                                         request == null ? null : getSessionId(request));
     } catch (IllegalArgumentException e) {
       return Response.status(Response.Status.BAD_REQUEST).entity(e.getMessage()).build();
     } catch (UserAccountUpdateException e) {
@@ -506,6 +514,11 @@ public class UserRestResourcesV1 implements ResourceContainer {
   
       ChangePasswordConnector activeChangePasswordConnector = passwordRecoveryService.getActiveChangePasswordConnector();
       activeChangePasswordConnector.changePassword(user.getUserName(),newPassword);
+      try {
+        RequestLifeCycle.restartTransaction();
+      } finally {
+        revokeSessions(user.getUserName(), isSameUser ? getSessionId(request) : null);
+      }
       return Response.noContent().build();
     } catch (Exception e) {
       return Response.serverError().entity(PASSWORD_UNKNOWN_ERROR_CODE + ":" + e.getMessage()).build();
@@ -705,6 +718,36 @@ public class UserRestResourcesV1 implements ResourceContainer {
       userAccountService = ExoContainerContext.getService(UserAccountService.class);
     }
     return userAccountService;
+  }
+
+  /**
+   * Ends the sessions of an account once its new password is committed. A
+   * change the account made itself keeps the session it was made from; a
+   * change made by an administrator keeps none. A failure is logged and does
+   * not undo the change.
+   */
+  private void revokeSessions(String username, String keptSessionId) {
+    try {
+      getSessionRevocationService().revokeSessions(username, keptSessionId);
+    } catch (Exception e) {
+      LOG.warn("The sessions of user {} could not be ended after the password change", username, e);
+    }
+  }
+
+  private static String getSessionId(HttpServletRequest request) {
+    HttpSession session = request.getSession(false);
+    return session == null ? null : session.getId();
+  }
+
+  /**
+   * The service is implemented in the web security module, as the account
+   * service is: it is resolved by type at call time, once
+   */
+  private SessionRevocationService getSessionRevocationService() {
+    if (sessionRevocationService == null) {
+      sessionRevocationService = ExoContainerContext.getService(SessionRevocationService.class);
+    }
+    return sessionRevocationService;
   }
 
   /**

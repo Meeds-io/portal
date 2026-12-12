@@ -139,6 +139,25 @@ public class CookieTokenService extends AbstractTokenService<PortalToken, String
     return getToken(id, "");
   }
 
+  /**
+   * The time a remember-me token was issued: its expiration time less the
+   * validity of the tokens, a token's expiration time being written once,
+   * when the token is created, and never extended. The validity is the
+   * current one, not the one the token was issued under: lowering it makes a
+   * token issued under the longer validity look issued later, by the
+   * difference, and raising it makes it look issued earlier.
+   *
+   * @param cookieTokenString the remember-me token, as its cookie holds it
+   * @return the time the token was issued, in epoch milliseconds; null when
+   *         the token is not found or was deleted meanwhile
+   * @throws RuntimeException when the token store cannot be read: that says
+   *           nothing about the token, which is not reported as not found
+   */
+  public Long getIssueTime(String cookieTokenString) {
+    PortalToken token = getToken(cookieTokenString, REMEMBER_ME_TOKEN);
+    return token == null ? null : token.getExpirationTimeMillis() - validityMillis;
+  }
+
   @Override
   public PortalToken deleteToken(String cookieTokenString) {
     return deleteToken(cookieTokenString, "");

@@ -22,7 +22,9 @@ import static org.junit.Assert.assertNotEquals;
 import static org.mockito.Mockito.*;
 
 import java.io.ByteArrayInputStream;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -35,10 +37,13 @@ import org.exoplatform.web.login.recovery.PasswordRecoveryService;
 import org.json.JSONObject;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
 import org.exoplatform.commons.ObjectAlreadyExistsException;
 import org.exoplatform.commons.utils.ListAccess;
+import org.exoplatform.container.component.ComponentRequestLifecycle;
+import org.exoplatform.container.component.RequestLifeCycle;
 import org.exoplatform.portal.rest.model.UserRestEntity;
 import org.exoplatform.portal.config.UserACL;
 import org.exoplatform.portal.rest.services.BaseRestServicesTestCase;
@@ -49,6 +54,8 @@ import org.exoplatform.services.rest.impl.*;
 import org.exoplatform.services.security.ConversationState;
 import org.exoplatform.services.security.Identity;
 import org.exoplatform.services.test.mock.MockHttpServletRequest;
+
+import io.meeds.portal.security.service.SessionRevocationService;
 
 public class UserRestResourcesTest extends BaseRestServicesTestCase {
 
@@ -63,6 +70,10 @@ public class UserRestResourcesTest extends BaseRestServicesTestCase {
   private UserACL             userACL;
 
   private UserAccountService  userAccountService;
+
+  private SessionRevocationService sessionRevocationService;
+
+  private boolean                  confirmationSettingsRegistered;
 
   protected Class<?> getComponentClass() {
     return UserRestResourcesV1.class;
@@ -94,6 +105,20 @@ public class UserRestResourcesTest extends BaseRestServicesTestCase {
     getContainer().unregisterComponent(UserAccountService.class);
     getContainer().registerComponentInstance(UserAccountService.class, userAccountService);
 
+    sessionRevocationService = mock(SessionRevocationService.class);
+    getContainer().unregisterComponent(SessionRevocationService.class);
+    getContainer().registerComponentInstance(SessionRevocationService.class, sessionRevocationService);
+
+    // The confirmation settings are read from this test's container: a lookup
+    // that falls back to the container of another test class makes it the
+    // current container of the thread for the rest of the request
+    confirmationSettingsRegistered = getContainer().getComponentInstanceOfType(UserAccountConfirmationSettings.class) == null;
+    if (confirmationSettingsRegistered) {
+      UserAccountConfirmationSettings confirmationSettings = mock(UserAccountConfirmationSettings.class);
+      when(confirmationSettings.isEnabled()).thenReturn(true);
+      getContainer().registerComponentInstance(UserAccountConfirmationSettings.class, confirmationSettings);
+    }
+
     getContainer().unregisterComponent(OrganizationService.class);
     getContainer().unregisterComponent(UserACL.class);
 
@@ -112,6 +137,10 @@ public class UserRestResourcesTest extends BaseRestServicesTestCase {
     getContainer().unregisterComponent("org.exoplatform.services.organization.OrganizationService");
     getContainer().unregisterComponent("org.exoplatform.portal.config.UserACL");
     getContainer().unregisterComponent(UserAccountService.class);
+    getContainer().unregisterComponent(SessionRevocationService.class);
+    if (confirmationSettingsRegistered) {
+      getContainer().unregisterComponent(UserAccountConfirmationSettings.class);
+    }
     super.tearDown();
   }
 
@@ -161,6 +190,8 @@ public class UserRestResourcesTest extends BaseRestServicesTestCase {
     // Then
     assertEquals(String.valueOf(resp.getEntity()), 204, resp.getStatus());
     assertNull(resp.getEntity());
+    // a change made by an administrator keeps none of the account's sessions
+    verify(sessionRevocationService).revokeSessions(USER_1, null);
   }
 
   public void testChangePasswordUserNotFoundError() throws Exception {
@@ -219,6 +250,7 @@ public class UserRestResourcesTest extends BaseRestServicesTestCase {
     assertTrue(entity instanceof String);
     String errorMessage = (String) entity;
     assertEquals(UserRestResourcesV1.WRONG_USER_PASSWORD_ERROR_CODE, errorMessage);
+    verify(sessionRevocationService, never()).revokeSessions(nullable(String.class), nullable(String.class));
   }
 
   public void testSameUserAuthorizedToChangePassword() throws Exception {
@@ -243,6 +275,92 @@ public class UserRestResourcesTest extends BaseRestServicesTestCase {
 
     // Then
     assertEquals(String.valueOf(resp.getEntity()), 204, resp.getStatus());
+    // a change the account made itself keeps the session it was made from
+    verify(sessionRevocationService).revokeSessions(USER_1, httpRequest.getSession(false).getId());
+  }
+
+  public void testAPasswordChangeIsDoneWhenTheRevocationFails() throws Exception {
+    String path = getChangePasswordPath(USER_1);
+    MockHttpServletRequest httpRequest = getChangePasswordRequest(path, "currentPassword", "newPassword1");
+    EnvironmentContext envctx = new EnvironmentContext();
+    envctx.put(HttpServletRequest.class, httpRequest);
+    startUserSession(USER_1);
+    when(userHandler.authenticate(USER_1, "currentPassword")).thenReturn(true);
+    doThrow(new IllegalStateException("cache down")).when(sessionRevocationService)
+                                                   .revokeSessions(eq(USER_1), nullable(String.class));
+
+    ContainerResponse resp = launcher.service("PATCH",
+                                              path,
+                                              "",
+                                              getChangePasswordHeaders(),
+                                              getChangePasswordData("currentPassword", "newPassword1"),
+                                              envctx);
+
+    assertEquals(String.valueOf(resp.getEntity()), 204, resp.getStatus());
+    verify(changePasswordConnector).changePassword(USER_1, "newPassword1");
+  }
+
+  /**
+   * The sessions end once the new password is committed, so that the
+   * revocation follows every sign-in the former password allowed: the
+   * request's transactions end between the password write and the revocation
+   */
+  public void testTheNewPasswordIsCommittedBeforeTheSessionsEnd() throws Exception {
+    List<String> events = new ArrayList<>();
+    ComponentRequestLifecycle transaction = mock(ComponentRequestLifecycle.class);
+    doAnswer(invocation -> events.add("commit")).when(transaction).endRequest(any());
+    doAnswer(invocation -> events.add("write")).when(changePasswordConnector).changePassword(USER_1, "newPassword1");
+    doAnswer(invocation -> events.add("revoke")).when(sessionRevocationService).revokeSessions(eq(USER_1), nullable(String.class));
+    getContainer().registerComponentInstance("passwordChangeTransaction", transaction);
+    try {
+      // The request's life cycle takes the component in
+      end();
+      begin();
+      String path = getChangePasswordPath(USER_1);
+      MockHttpServletRequest httpRequest = getChangePasswordRequest(path, "currentPassword", "newPassword1");
+      EnvironmentContext envctx = new EnvironmentContext();
+      envctx.put(HttpServletRequest.class, httpRequest);
+      startUserSession(USER_1);
+      when(userHandler.authenticate(USER_1, "currentPassword")).thenReturn(true);
+
+      ContainerResponse resp = launcher.service("PATCH",
+                                                path,
+                                                "",
+                                                getChangePasswordHeaders(),
+                                                getChangePasswordData("currentPassword", "newPassword1"),
+                                                envctx);
+
+      assertEquals(String.valueOf(resp.getEntity()), 204, resp.getStatus());
+      assertEquals(List.of("write", "commit", "revoke"), events.subList(0, events.indexOf("revoke") + 1));
+    } finally {
+      getContainer().unregisterComponent("passwordChangeTransaction");
+    }
+  }
+
+  /**
+   * A commit that fails still ends the sessions: the password may be stored
+   */
+  public void testTheSessionsEndWhenTheCommitFails() throws Exception {
+    String path = getChangePasswordPath(USER_1);
+    MockHttpServletRequest httpRequest = getChangePasswordRequest(path, "currentPassword", "newPassword1");
+    EnvironmentContext envctx = new EnvironmentContext();
+    envctx.put(HttpServletRequest.class, httpRequest);
+    startUserSession(USER_1);
+    when(userHandler.authenticate(USER_1, "currentPassword")).thenReturn(true);
+
+    ContainerResponse resp;
+    try (MockedStatic<RequestLifeCycle> lifeCycle = mockStatic(RequestLifeCycle.class)) {
+      lifeCycle.when(() -> RequestLifeCycle.restartTransaction()).thenThrow(new IllegalStateException("restart failed"));
+      resp = launcher.service("PATCH",
+                              path,
+                              "",
+                              getChangePasswordHeaders(),
+                              getChangePasswordData("currentPassword", "newPassword1"),
+                              envctx);
+    }
+
+    assertEquals(String.valueOf(resp.getEntity()), 500, resp.getStatus());
+    verify(sessionRevocationService).revokeSessions(USER_1, httpRequest.getSession(false).getId());
   }
 
   public void testIsInternalUserAllowedToChangePassword() throws Exception {
@@ -415,13 +533,13 @@ public class UserRestResourcesTest extends BaseRestServicesTestCase {
     data.put("enabled", false);
     ContainerResponse response = getResponse("PUT", "/v1/users", data.toString(), confirmedContext(USER_1));
     assertEquals(404, response.getStatus());
-    verify(userAccountService, never()).updateUser(any(), any(), any());
+    verify(userAccountService, never()).updateUser(any(), any(), any(), any());
 
     when(userHandler.findUserByName(eq(USER_2), any())).thenReturn(new UserImpl(USER_2));
     response = getResponse("PUT", "/v1/users", data.toString(), confirmedContext(USER_1));
     assertEquals(204, response.getStatus());
     ArgumentCaptor<UserAccount> account = ArgumentCaptor.forClass(UserAccount.class);
-    verify(userAccountService).updateUser(account.capture(), any(), eq(USER_1));
+    verify(userAccountService).updateUser(account.capture(), any(), eq(USER_1), any());
     assertEquals(USER_2, account.getValue().getUserName());
     assertEquals("Jane", account.getValue().getFirstName());
     assertEquals("Doe", account.getValue().getLastName());
@@ -430,13 +548,13 @@ public class UserRestResourcesTest extends BaseRestServicesTestCase {
     assertEquals("fr", account.getValue().getLanguage());
     assertFalse(account.getValue().isEnabled());
 
-    doThrow(new IllegalArgumentException(UserAccountService.SELF_DISABLE)).when(userAccountService).updateUser(any(), any(), any());
+    doThrow(new IllegalArgumentException(UserAccountService.SELF_DISABLE)).when(userAccountService).updateUser(any(), any(), any(), any());
     response = getResponse("PUT", "/v1/users", data.toString(), confirmedContext(USER_1));
     assertEquals(400, response.getStatus());
     assertEquals(UserAccountService.SELF_DISABLE, response.getEntity());
 
     doThrow(new UserAccountUpdateException(UserAccountService.USER_UPDATE_INCOMPLETE)).when(userAccountService)
-                                                                                     .updateUser(any(), any(), any());
+                                                                                     .updateUser(any(), any(), any(), any());
     response = getResponse("PUT", "/v1/users", data.toString(), confirmedContext(USER_1));
     assertEquals(500, response.getStatus());
     assertEquals(UserAccountService.USER_UPDATE_INCOMPLETE, response.getEntity());
@@ -587,6 +705,30 @@ public class UserRestResourcesTest extends BaseRestServicesTestCase {
     verify(userHandler, never()).setEnabled(anyString(), anyBoolean(), anyBoolean());
   }
 
+  /**
+   * The update hands over the session it was sent from, which the account
+   * service keeps when the administrator edits their own account
+   */
+  public void testUpdateUserHandsOverTheSessionItWasSentFrom() throws Exception {
+    when(userHandler.findUserByName(eq(USER_1), any())).thenReturn(new UserImpl(USER_1));
+    startUserSession(USER_1);
+    when(userACL.isAdministrator(ConversationState.getCurrent().getIdentity())).thenReturn(true);
+    HttpServletRequest request = confirmedRequest(USER_1);
+    when(request.getSession(false).getId()).thenReturn("admin-session");
+
+    JSONObject data = new JSONObject();
+    data.put("userName", USER_1);
+    data.put("lastName", "Doe");
+    data.put("firstName", "Jane");
+    data.put("email", USER_1 + "@example.com");
+    data.put("password", "newPassword1");
+    data.put("enabled", true);
+    ContainerResponse response = getResponse("PUT", "/v1/users", data.toString(), requestContext(request));
+
+    assertEquals(204, response.getStatus());
+    verify(userAccountService).updateUser(any(), any(), eq(USER_1), eq("admin-session"));
+  }
+
   public void testAdministratorChangesSuperUserEmailFromConfirmedSession() throws Exception {
     UserImpl root = new UserImpl("root");
     root.setEnabled(true);
@@ -603,7 +745,7 @@ public class UserRestResourcesTest extends BaseRestServicesTestCase {
     data.put("enabled", true);
     ContainerResponse response = getResponse("PUT", "/v1/users", data.toString(), confirmedContext(USER_1));
     assertEquals(204, response.getStatus());
-    verify(userAccountService).updateUser(argThat(account -> "admin@example.com".equals(account.getEmail())), any(), eq(USER_1));
+    verify(userAccountService).updateUser(argThat(account -> "admin@example.com".equals(account.getEmail())), any(), eq(USER_1), any());
   }
 
 
