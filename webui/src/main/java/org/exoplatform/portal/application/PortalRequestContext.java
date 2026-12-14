@@ -24,7 +24,9 @@ import java.io.Writer;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -46,6 +48,7 @@ import org.exoplatform.portal.config.UserPortalConfig;
 import org.exoplatform.portal.config.UserPortalConfigService;
 import org.exoplatform.portal.config.model.Page;
 import org.exoplatform.portal.config.model.PortalConfig;
+import org.exoplatform.portal.localization.LocaleContextInfoUtils;
 import org.exoplatform.portal.mop.SiteKey;
 import org.exoplatform.portal.mop.SiteType;
 import org.exoplatform.portal.mop.Visibility;
@@ -66,6 +69,8 @@ import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 import org.exoplatform.services.organization.Group;
 import org.exoplatform.services.organization.OrganizationService;
+import org.exoplatform.services.resources.LocaleContextInfo;
+import org.exoplatform.services.resources.LocalePolicy;
 import org.exoplatform.services.resources.Orientation;
 import org.exoplatform.services.resources.ResourceBundleManager;
 import org.exoplatform.web.ControllerContext;
@@ -148,6 +153,10 @@ public class PortalRequestContext extends WebuiRequestContext {
   /** The locale from the request. */
   @Getter
   private final Locale                     requestLocale;
+
+  private LocaleContextInfo                localeContextInfo;
+
+  private Locale                           resolvedLocale;
 
   @Getter
   private final HttpServletRequest         request;
@@ -445,11 +454,89 @@ public class PortalRequestContext extends WebuiRequestContext {
     return userNode;
   }
 
+  /**
+   * @return what the language of this request is decided with: the language
+   *         of its address, the visitor's settings and, for a site that
+   *         offers its own languages, those languages and the visitor's
+   *         choice among them
+   */
+  public LocaleContextInfo getLocaleContextInfo() {
+    if (localeContextInfo == null) {
+      LocaleContextInfo localeCtx = LocaleContextInfoUtils.buildLocaleContextInfo(getRequest());
+      localeCtx.setRequestLocale(requestLocale);
+      LocaleContextInfoUtils.setSiteLocales(localeCtx, portalConfig, getRequest());
+      localeContextInfo = localeCtx;
+    }
+    return localeContextInfo;
+  }
+
+  /**
+   * @return for a site that offers its own languages, the absolute address of
+   *         the current page in each of them, keyed by language name in the
+   *         site's order; empty for any other site
+   */
+  public Map<String, String> getSiteLanguageURLs() {
+    List<Locale> siteLocales = getLocaleContextInfo().getSiteLocales();
+    if (siteLocales == null || siteLocales.isEmpty()) {
+      return Collections.emptyMap();
+    }
+    Map<String, String> urls = new LinkedHashMap<>();
+    for (Locale siteLocale : siteLocales) {
+      NodeURL url = createURL(NodeURL.TYPE);
+      url.setResource(new NavigationResource(siteKey, nodePath));
+      url.setLocale(siteLocale);
+      url.setSchemeUse(true);
+      url.setAuthorityUse(true);
+      urls.put(LocaleContextInfo.getLocaleAsString(siteLocale), url.toString());
+    }
+    return urls;
+  }
+
+  /**
+   * @return the name of the cookie that keeps a visitor's language choice for
+   *         the requested site
+   */
+  public String getSiteLocaleCookieName() {
+    return portalConfig == null ? null : LocaleContextInfoUtils.getSiteLocaleCookieName(portalConfig);
+  }
+
+  /**
+   * @return the default language of the requested site, as its name: for a
+   *         site that offers its own languages, the one a visitor with no
+   *         choice and no offered browser language is served
+   */
+  public String getSiteDefaultLanguage() {
+    LocaleContextInfo localeCtx = getLocaleContextInfo();
+    if (localeCtx.hasSiteLocales()) {
+      return LocaleContextInfo.getLocaleAsString(localeCtx.getPortalLocale());
+    }
+    return portalConfig == null || StringUtils.isBlank(portalConfig.getLocale()) ? null :
+                                                                                 portalConfig.getLocale().replace('_', '-');
+  }
+
+  /**
+   * Decides the language of this request, once: the site model is built with
+   * it, so that page names and navigation labels follow it.
+   *
+   * @param localePolicy the platform's {@link LocalePolicy}
+   * @return the language of this request, null when no policy is available
+   */
+  public Locale resolveLocale(LocalePolicy localePolicy) {
+    if (resolvedLocale == null && localePolicy != null) {
+      resolvedLocale = localePolicy.determineLocale(getLocaleContextInfo());
+    }
+    return resolvedLocale;
+  }
+
   public UserPortalConfig getUserPortalConfig() {
     if (userPortalConfig == null) {
       String portalName = getCurrentPortalSite();
       try {
-        userPortalConfig = portalConfigService.getUserPortalConfig(portalName, getRemoteUser());
+        Locale siteModelLocale = resolveLocale(ExoContainerContext.getService(LocalePolicy.class));
+        userPortalConfig = siteModelLocale == null ? portalConfigService.getUserPortalConfig(portalName, getRemoteUser()) :
+                                                   portalConfigService.getUserPortalConfig(portalName,
+                                                                                           getRemoteUser(),
+                                                                                           siteModelLocale);
       } catch (Exception e) {
         LOG.error("Error retrieving UserPortalConfig with sit {} for user {}", portalName, getRemoteUser(), e);
         return null;

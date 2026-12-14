@@ -36,6 +36,7 @@ import org.exoplatform.commons.ObjectAlreadyExistsException;
 import org.exoplatform.container.component.RequestLifeCycle;
 import org.exoplatform.portal.Constants;
 import org.exoplatform.portal.config.UserACL;
+import org.exoplatform.portal.localization.LocaleContextInfoUtils;
 import org.exoplatform.portal.rest.UserAccount;
 import org.exoplatform.portal.rest.UserAccountCreationException;
 import org.exoplatform.portal.rest.UserAccountRole;
@@ -57,6 +58,7 @@ import org.exoplatform.services.organization.UserProfile;
 import org.exoplatform.services.organization.UserProfileHandler;
 import org.exoplatform.services.organization.UserStatus;
 import org.exoplatform.services.organization.idm.UserDAOImpl;
+import org.exoplatform.services.organization.idm.UserProfileAttributeWriter;
 import org.exoplatform.services.organization.idm.cache.CacheableMembershipHandlerImpl;
 import org.exoplatform.services.organization.idm.cache.CacheableUserHandlerImpl;
 import org.exoplatform.services.organization.idm.cache.CacheableUserProfileHandlerImpl;
@@ -410,13 +412,7 @@ public class UserAccountServiceImpl implements UserAccountService {
    */
   private void storeLanguage(String username, String language) {
     try {
-      UserProfileHandler profileHandler = organizationService.getUserProfileHandler();
-      UserProfile profile = profileHandler.findUserProfileByName(username);
-      if (profile == null) {
-        profile = profileHandler.createUserProfileInstance(username);
-      }
-      profile.setAttribute(Constants.USER_LANGUAGE, language);
-      profileHandler.saveUserProfile(profile, true);
+      writeLanguage(username, language);
     } catch (Exception e) {
       throw new IllegalStateException("The preferred language of " + username + " could not be stored", e);
     }
@@ -427,16 +423,28 @@ public class UserAccountServiceImpl implements UserAccountService {
       return;
     }
     try {
-      UserProfileHandler profileHandler = organizationService.getUserProfileHandler();
-      UserProfile profile = profileHandler.findUserProfileByName(username);
-      if (profile == null) {
-        profile = profileHandler.createUserProfileInstance(username);
-      }
-      profile.setAttribute(Constants.USER_LANGUAGE, language);
-      profileHandler.saveUserProfile(profile, true);
+      writeLanguage(username, language);
     } catch (Exception e) {
       LOG.warn("The language {} of the created account {} could not be stored", language, username, e);
     }
+  }
+
+  /**
+   * Writes the language alone where the store can: a profile save would write
+   * back every attribute as read, over what another request changed meanwhile
+   */
+  private void writeLanguage(String username, String language) throws Exception {
+    UserProfileHandler profileHandler = organizationService.getUserProfileHandler();
+    if (profileHandler instanceof UserProfileAttributeWriter attributeWriter) {
+      attributeWriter.saveAttribute(username, UserProfileAttributeWriter.USER_LANGUAGE_ATTRIBUTE, language);
+      return;
+    }
+    UserProfile profile = profileHandler.findUserProfileByName(username);
+    if (profile == null) {
+      profile = profileHandler.createUserProfileInstance(username);
+    }
+    profile.setAttribute(Constants.USER_LANGUAGE, language);
+    profileHandler.saveUserProfile(profile, true);
   }
 
   private void applyRole(User user, UserAccountRole role) {
@@ -828,8 +836,10 @@ public class UserAccountServiceImpl implements UserAccountService {
     }
     Collection<LocaleConfig> configs = localeConfigService.getLocalConfigs();
     if (configs != null) {
+      // The platform's one rule accepting a language name; the profile keeps the name the platform gives it
+      Locale locale = LocaleContextInfoUtils.getConfiguredLocale(value, configs.stream().map(LocaleConfig::getLocale).toList());
       for (LocaleConfig config : configs) {
-        if (StringUtils.equals(config.getLocaleName(), value)) {
+        if (locale != null && locale.equals(config.getLocale())) {
           return config.getLocaleName();
         }
       }

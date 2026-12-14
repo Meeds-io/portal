@@ -41,6 +41,7 @@
     language += "-" + country;
   }
   String docBase =  rcontext.getRequestContextPath() ;
+  def siteLanguageURLs = rcontext.getSiteLanguageURLs();
   String skin = uicomponent.getSkin();
   def portalSkins = uicomponent.getPortalSkins();
   def portletSkins = uicomponent.getPortletSkins();
@@ -176,6 +177,13 @@
     <% if (darkFaviconPath != lightFaviconPath) { %>
     <link rel="icon" id="brandingDarkFavicon" media="<%= displayMode == "auto" ? "(prefers-color-scheme: dark)" : "not all" %>" href="<%= darkFaviconPath %>" />
     <% } %>
+    <% // a site that offers its own languages names the page's address in each of them, and the one of the language shown
+       siteLanguageURLs.each { siteLanguage, siteLanguageURL -> %>
+    <link rel="alternate" hreflang="<%= siteLanguage %>" href="<%= siteLanguageURL %>" />
+    <% }
+       if (siteLanguageURLs.containsKey(language)) { %>
+    <link rel="canonical" href="<%= siteLanguageURLs.get(language) %>" />
+    <% } %>
     <%/* Styles */%>
     <link id="brandingSkin" rel="stylesheet" type="text/css" href="<%=uicomponent.getBrandingUrl()%>">
     <% for (skinConfig in portalSkins) {
@@ -216,6 +224,9 @@
      eXo.env.portal.userName='<%= userName == null ? "" : userName %>';
      eXo.env.portal.language='<%= language %>';
      eXo.env.portal.defaultLanguage='<%= defaultLocaleTag %>';
+     eXo.env.portal.siteDefaultLanguage='<%= rcontext.getSiteDefaultLanguage() == null ? "" : rcontext.getSiteDefaultLanguage() %>';
+     eXo.env.portal.siteLocaleCookieName='<%= rcontext.getSiteLocaleCookieName() == null ? "" : rcontext.getSiteLocaleCookieName() %>';
+     eXo.env.portal.siteLanguages=[<%= siteLanguageURLs.keySet().collect { "'" + it + "'" }.join(",") %>];
      eXo.env.portal.orientation='<%= orientation == Orientation.RT ? "rtl" : "ltr" %>';
      eXo.env.portal.selectedNodeId = '<%= selectedNodeId %>';
      eXo.env.portal.selectedNodeUri = '<%= selectedNodeUri %>';
