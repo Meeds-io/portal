@@ -351,6 +351,35 @@ public class UserRestResourcesTest extends BaseRestServicesTestCase {
     verify(userHandler, times(1)).findUserByName(eq(USER_1), any(UserStatus.class));
   }
 
+  /**
+   * A path equal to the user id of the identity is the user's own account,
+   * which may store another spelling of its login: the session is kept without
+   * a second read of the account
+   */
+  public void testSameUserKeepsTheSessionUnderAnotherSpellingOfTheirLoginWithoutReadingTheirAccountAgain() throws Exception {
+    String path = getChangePasswordPath("John");
+    MockHttpServletRequest httpRequest = getChangePasswordRequest(path, "currentPassword", "newPassword1");
+    EnvironmentContext envctx = new EnvironmentContext();
+    envctx.put(HttpServletRequest.class, httpRequest);
+    startUserSession("John");
+    when(userHandler.authenticate("John", "currentPassword")).thenReturn(true);
+    // The first read is the changed account's, the next would be the current user's
+    when(userHandler.findUserByName(eq("John"), any(UserStatus.class))).thenReturn(new UserImpl("john"))
+                                                                       .thenThrow(new IllegalStateException("organization down"));
+
+    ContainerResponse resp = launcher.service("PATCH",
+                                              path,
+                                              "",
+                                              getChangePasswordHeaders(),
+                                              getChangePasswordData("currentPassword", "newPassword1"),
+                                              envctx);
+
+    assertEquals(String.valueOf(resp.getEntity()), 204, resp.getStatus());
+    verify(changePasswordConnector).changePassword("john", "newPassword1");
+    verify(sessionRevocationService).revokeSessions("john", httpRequest.getSession(false).getId());
+    verify(userHandler, times(1)).findUserByName(eq("John"), any(UserStatus.class));
+  }
+
   public void testAPasswordChangeIsDoneWhenTheRevocationFails() throws Exception {
     String path = getChangePasswordPath(USER_1);
     MockHttpServletRequest httpRequest = getChangePasswordRequest(path, "currentPassword", "newPassword1");

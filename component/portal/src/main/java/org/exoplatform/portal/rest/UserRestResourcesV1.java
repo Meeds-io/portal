@@ -517,7 +517,7 @@ public class UserRestResourcesV1 implements ResourceContainer {
       try {
         RequestLifeCycle.restartTransaction();
       } finally {
-        revokeSessions(user.getUserName(), getKeptSessionId(request, identity.getUserId(), user));
+        revokeSessions(user.getUserName(), getKeptSessionId(request, identity.getUserId(), username, user));
       }
       return Response.noContent().build();
     } catch (Exception e) {
@@ -742,19 +742,20 @@ public class UserRestResourcesV1 implements ResourceContainer {
   /**
    * The session an account keeps when its password changes: the one the
    * change was made from, when the current user is the changed account itself.
-   * A user id equal to the stored login of the changed account needs no read.
-   * Any other is resolved to the login its account stores, which is compared
-   * with the stored login of the changed account, whatever spelling the
-   * current user signed in with. A current user whose account cannot be read
-   * is not taken for the changed account: no session is kept.
+   * A user id equal to the login the change was requested for, or to the
+   * stored login of the changed account, needs no read. Any other is resolved
+   * to the login its account stores, which is compared with the stored login
+   * of the changed account. A current user whose account cannot be read is not
+   * taken for the changed account: no session is kept.
    *
    * @param request the request the change was made from
    * @param currentUserId the user id of the current identity
+   * @param username the login the change was requested for, as sent
    * @param changedUser the account whose password changed, as stored
    * @return the id of the session to keep, null when none is kept
    */
-  private String getKeptSessionId(HttpServletRequest request, String currentUserId, User changedUser) {
-    if (StringUtils.equals(currentUserId, changedUser.getUserName())) {
+  private String getKeptSessionId(HttpServletRequest request, String currentUserId, String username, User changedUser) {
+    if (StringUtils.equals(currentUserId, username) || StringUtils.equals(currentUserId, changedUser.getUserName())) {
       return getSessionId(request);
     }
     try {
@@ -763,7 +764,7 @@ public class UserRestResourcesV1 implements ResourceContainer {
         return getSessionId(request);
       }
     } catch (Exception e) {
-      LOG.debug("The account of user {} could not be read, no session of user {} is kept", currentUserId, changedUser.getUserName(), e);
+      LOG.warn("The account of user {} could not be read, no session of user {} is kept", currentUserId, changedUser.getUserName(), e);
     }
     return null;
   }
