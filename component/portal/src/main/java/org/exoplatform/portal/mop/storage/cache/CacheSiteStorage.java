@@ -121,6 +121,15 @@ public class CacheSiteStorage extends SiteStorageImpl {
   }
 
   @Override
+  public void saveProperty(SiteKey siteKey, String name, String value, Runnable work) {
+    try {
+      super.saveProperty(siteKey, name, value, work);
+    } finally {
+      removeFromCache(siteKey);
+    }
+  }
+
+  @Override
   public void remove(SiteKey siteKey) {
     try {
       super.remove(siteKey);

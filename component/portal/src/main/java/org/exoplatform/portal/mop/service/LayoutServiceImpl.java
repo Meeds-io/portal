@@ -33,9 +33,12 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.StringUtils;
 
+import jakarta.persistence.EntityManager;
+
 import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.commons.file.model.FileItem;
 import org.exoplatform.commons.file.services.FileService;
+import org.exoplatform.commons.persistence.impl.EntityManagerService;
 import org.exoplatform.commons.utils.LazyPageList;
 import org.exoplatform.commons.utils.ListAccess;
 import org.exoplatform.commons.utils.PropertyManager;
@@ -189,6 +192,18 @@ public class LayoutServiceImpl implements LayoutService {
   public void save(PortalConfig config) {
     siteStorage.save(config);
     broadcastEvent(PORTAL_CONFIG_UPDATED, config);
+  }
+
+  @Override
+  public void updateSiteProperty(SiteKey siteKey, String name, String value, Runnable work) {
+    if (!SiteStorage.SINGLE_WRITE_PROPERTIES.contains(name)) {
+      throw new IllegalArgumentException("Site property " + name + " isn't one written on its own");
+    } else if (isTransactionActive()) {
+      throw new IllegalStateException("Site property " + name + " of " + siteKey
+          + " can't be written inside a transaction already active");
+    }
+    siteStorage.saveProperty(siteKey, name, value, work);
+    broadcastEvent(PORTAL_CONFIG_UPDATED, getPortalConfig(siteKey));
   }
 
   @Override
@@ -590,6 +605,13 @@ public class LayoutServiceImpl implements LayoutService {
         return list;
       }
     }
+  }
+
+  private boolean isTransactionActive() {
+    EntityManagerService entityManagerService = portalContainer == null ? null :
+                                                                        portalContainer.getComponentInstanceOfType(EntityManagerService.class);
+    EntityManager entityManager = entityManagerService == null ? null : entityManagerService.getEntityManager();
+    return entityManager != null && entityManager.getTransaction().isActive();
   }
 
   protected void broadcastEvent(String eventName, Object data) {

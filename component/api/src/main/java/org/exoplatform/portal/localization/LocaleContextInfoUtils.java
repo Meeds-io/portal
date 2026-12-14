@@ -29,6 +29,7 @@ import org.exoplatform.container.*;
 import org.exoplatform.container.component.ComponentRequestLifecycle;
 import org.exoplatform.container.component.RequestLifeCycle;
 import org.exoplatform.portal.Constants;
+import org.exoplatform.portal.config.model.PortalConfig;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 import org.exoplatform.services.organization.OrganizationService;
@@ -39,6 +40,18 @@ import org.exoplatform.services.resources.*;
  * This class is used to ease {@link LocaleContextInfo} object build
  */
 public class LocaleContextInfoUtils {
+
+  /**
+   * Site property holding the languages a site offers, in order, as
+   * comma-separated {@link LocaleContextInfo#getLocaleAsString(Locale)} names
+   */
+  public static final String       SITE_LANGUAGES_PROPERTY  = "languages";
+
+  /**
+   * Prefix of the cookie holding a visitor's language choice for a site,
+   * followed by the site's id
+   */
+  public static final String       SITE_LOCALE_COOKIE_PREFIX = "SITE_LOCALE_";
 
   private static final String      LOCALE_COOKIE            = "LOCALE";
 
@@ -126,6 +139,121 @@ public class LocaleContextInfoUtils {
     localeCtx.setUserProfileLocale(getUserPreferredLocale(userId));
     localeCtx.setRemoteUser(userId);
     return localeCtx;
+  }
+
+  /**
+   * A language named by a request is used only when it is one of the
+   * platform's configured languages
+   *
+   * @param language a language name, as <code>fr</code>, <code>pt-BR</code>
+   *          or <code>pt_BR</code>, may be null
+   * @return the configured Locale of that name, or null
+   */
+  public static Locale getConfiguredLocale(String language) {
+    return getConfiguredLocale(language, getSupportedLocales());
+  }
+
+  /**
+   * The one rule accepting a language name: it is the name of one of the
+   * given configured languages
+   *
+   * @param language a language name, as <code>fr</code>, <code>pt-BR</code>
+   *          or <code>pt_BR</code>, may be null
+   * @param configuredLocales the platform's configured languages
+   * @return the configured Locale of that name, or null
+   */
+  public static Locale getConfiguredLocale(String language, Collection<Locale> configuredLocales) {
+    if (StringUtils.isBlank(language) || configuredLocales == null) {
+      return null;
+    }
+    String localeName = language.trim().replace('_', '-');
+    return configuredLocales.stream()
+                            .filter(locale -> localeName.equals(LocaleContextInfo.getLocaleAsString(locale)))
+                            .findFirst()
+                            .orElse(null);
+  }
+
+  /**
+   * Adds to the context what a site that rules its own languages decides with:
+   * the languages it offers, its default one and the visitor's stored choice.
+   * A site without the languages property leaves the context unchanged.
+   *
+   * @param localeCtx {@link LocaleContextInfo} to complete
+   * @param site requested site, may be null
+   * @param request current request, may be null
+   */
+  public static void setSiteLocales(LocaleContextInfo localeCtx, PortalConfig site, HttpServletRequest request) {
+    if (site == null) {
+      return;
+    }
+    List<Locale> siteLocales = getSiteLocales(site);
+    if (siteLocales.isEmpty()) {
+      return;
+    }
+    localeCtx.setSiteLocales(siteLocales);
+    localeCtx.setPortalLocale(getSiteDefaultLocale(site, siteLocales));
+    localeCtx.setSiteChoiceLocale(getSiteChoiceLocale(site, request));
+    if (request != null && StringUtils.isBlank(request.getHeader("Accept-Language"))) {
+      // A request that names no language gets the server's own from the
+      // servlet container: it isn't a visitor's language
+      localeCtx.setBrowserLocales(null);
+    }
+  }
+
+  /**
+   * @param site a site, may be null
+   * @return the languages the site offers among the platform's ones, in the
+   *         site's order; empty when the site has no languages rule
+   */
+  public static List<Locale> getSiteLocales(PortalConfig site) {
+    String languages = site == null ? null : site.getProperty(SITE_LANGUAGES_PROPERTY);
+    if (StringUtils.isBlank(languages)) {
+      return Collections.emptyList();
+    }
+    Set<Locale> supportedLocales = getSupportedLocales();
+    List<Locale> locales = new ArrayList<>();
+    for (String language : StringUtils.split(languages, ',')) {
+      Locale locale = LocaleContextInfo.getLocale(language.trim().replace('-', '_'));
+      if (supportedLocales.contains(locale) && !locales.contains(locale)) {
+        locales.add(locale);
+      }
+    }
+    return locales;
+  }
+
+  /**
+   * @param site a site, may be null
+   * @param siteLocales the languages it offers, not empty
+   * @return the site's own language (none when the site is null) when it is
+   *         one of those it offers, else the first one it offers
+   */
+  public static Locale getSiteDefaultLocale(PortalConfig site, List<Locale> siteLocales) {
+    String siteLanguage = site == null ? null : site.getLocale();
+    Locale siteLocale = StringUtils.isBlank(siteLanguage) ? null : LocaleContextInfo.getLocale(siteLanguage.replace('-', '_'));
+    return siteLocale != null && siteLocales.contains(siteLocale) ? siteLocale : siteLocales.get(0);
+  }
+
+  /**
+   * @param site a site
+   * @return the name of the cookie holding a visitor's language choice for
+   *         this site
+   */
+  public static String getSiteLocaleCookieName(PortalConfig site) {
+    return SITE_LOCALE_COOKIE_PREFIX + site.getId();
+  }
+
+  private static Locale getSiteChoiceLocale(PortalConfig site, HttpServletRequest request) {
+    Cookie[] cookies = request == null ? null : request.getCookies();
+    if (cookies == null) {
+      return null;
+    }
+    String cookieName = getSiteLocaleCookieName(site);
+    for (Cookie cookie : cookies) {
+      if (cookieName.equals(cookie.getName()) && StringUtils.isNotBlank(cookie.getValue())) {
+        return LocaleContextInfo.getLocale(cookie.getValue().trim().replace('-', '_'));
+      }
+    }
+    return null;
   }
 
   /**

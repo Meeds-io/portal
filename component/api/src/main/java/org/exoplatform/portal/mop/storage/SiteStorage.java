@@ -19,6 +19,7 @@
 package org.exoplatform.portal.mop.storage;
 
 import java.util.List;
+import java.util.Set;
 
 import org.exoplatform.portal.config.model.Container;
 import org.exoplatform.portal.config.model.PortalConfig;
@@ -30,6 +31,13 @@ import org.exoplatform.portal.pom.data.PortalData;
 import org.exoplatform.portal.pom.data.PortalKey;
 
 public interface SiteStorage {
+
+  /**
+   * Site properties written one at a time by
+   * {@link #saveProperty(SiteKey, String, String, Runnable)}, each under the
+   * site row's lock, and left as stored by a whole-site save
+   */
+  Set<String> SINGLE_WRITE_PROPERTIES = Set.of("consent", "languages", "mobileOrder");
 
   void create(PortalConfig config);
 
@@ -70,4 +78,17 @@ public interface SiteStorage {
   Container getSharedLayout(String siteName);
 
   List<SiteKey> getSitesKeys(SiteFilter siteFilter);
+
+  /**
+   * Writes one property of a site, and nothing else of it, then runs the given
+   * work, both in one transaction this call begins: either both are
+   * committed, or none. The site row is locked first, so that two writers of
+   * the same site wait for each other.
+   *
+   * @param siteKey {@link SiteKey} of an existing site
+   * @param name property name
+   * @param value property value, null to remove the property
+   * @param work what to commit with the property, may be null
+   */
+  void saveProperty(SiteKey siteKey, String name, String value, Runnable work);
 }

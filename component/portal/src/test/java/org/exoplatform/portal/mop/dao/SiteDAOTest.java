@@ -18,9 +18,18 @@
  */
 package org.exoplatform.portal.mop.dao;
 
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
 import java.util.List;
+import java.util.Map;
 
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import jakarta.persistence.TypedQuery;
 
 import org.exoplatform.commons.persistence.impl.EntityManagerService;
 import org.exoplatform.portal.jdbc.entity.SiteEntity;
@@ -44,6 +53,34 @@ public class SiteDAOTest extends AbstractDAOTest {
     siteDAO.deleteAll();
     super.tearDown();
     end();
+  }
+
+  /**
+   * Both locks of a site row carry the lock timeout: without it PostgreSQL
+   * waits for the row with no limit. This checks the hint the DAO passes; that
+   * PostgreSQL applies it as lock_timeout and MySQL ignores it is the
+   * dialect's behaviour, which no test runs here
+   */
+  @SuppressWarnings("unchecked")
+  public void testSiteRowLocksCarryTheLockTimeout() {
+    EntityManager entityManager = mock(EntityManager.class);
+    TypedQuery<String> query = mock(TypedQuery.class);
+    when(entityManager.find(SiteEntity.class, 1L)).thenReturn(new SiteEntity());
+    when(entityManager.createQuery(anyString(), eq(String.class))).thenReturn(query);
+    // The DAO's own code, on an entity manager that records what it is asked
+    SiteDAOImpl lockingSiteDAO = mock(SiteDAOImpl.class,
+                                      invocation -> "getEntityManager".equals(invocation.getMethod().getName()) ? entityManager :
+                                                                                                                invocation.callRealMethod());
+
+    lockingSiteDAO.findForUpdate(1L);
+    verify(entityManager).find(SiteEntity.class,
+                               1L,
+                               LockModeType.PESSIMISTIC_WRITE,
+                               Map.of("jakarta.persistence.lock.timeout", "10000"));
+
+    lockingSiteDAO.findPropertiesForUpdate(1L);
+    verify(query).setLockMode(LockModeType.PESSIMISTIC_WRITE);
+    verify(query).setHint("jakarta.persistence.lock.timeout", "10000");
   }
 
   public void testCreate() {

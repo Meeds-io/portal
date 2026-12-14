@@ -36,6 +36,8 @@ public class LocaleContextInfo {
     private Locale portalLocale;
     private Locale sessionLocale;
     private Locale requestLocale;
+    private List<Locale> siteLocales;
+    private Locale siteChoiceLocale;
 
     /**
      * Setter for supportedLocales
@@ -179,6 +181,36 @@ public class LocaleContextInfo {
      */
     public void setRequestLocale(Locale requestLocale) {
         this.requestLocale = requestLocale;
+    }
+
+    /**
+     * @return the languages the requested site offers, in the order its builder chose, or null when the site has no
+     *         language rule
+     */
+    public List<Locale> getSiteLocales() {
+        return siteLocales;
+    }
+
+    public void setSiteLocales(List<Locale> siteLocales) {
+        this.siteLocales = siteLocales;
+    }
+
+    /**
+     * @return the language the visitor chose for the requested site, or null
+     */
+    public Locale getSiteChoiceLocale() {
+        return siteChoiceLocale;
+    }
+
+    public void setSiteChoiceLocale(Locale siteChoiceLocale) {
+        this.siteChoiceLocale = siteChoiceLocale;
+    }
+
+    /**
+     * @return true when the requested site rules its own languages
+     */
+    public boolean hasSiteLocales() {
+        return siteLocales != null && !siteLocales.isEmpty();
     }
 
     /**

@@ -43,7 +43,12 @@ import org.exoplatform.services.organization.impl.UserProfileImpl;
 
 import io.meeds.services.organization.plugin.UserProfileDecoratorPlugin;
 
-public class UserProfileDAOImpl extends AbstractDAOImpl implements UserProfileHandler {
+public class UserProfileDAOImpl extends AbstractDAOImpl implements UserProfileHandler, UserProfileAttributeWriter {
+
+    /**
+     * Profile attributes {@link #saveAttribute(String, String, String)} writes on their own
+     */
+    public static final Set<String> SINGLE_WRITE_ATTRIBUTES = Set.of(USER_LANGUAGE_ATTRIBUTE, USER_TIME_ZONE_ATTRIBUTE);
 
   private static final UserProfile         NOT_FOUND        = new UserProfileImpl();
 
@@ -281,6 +286,27 @@ public class UserProfileDAOImpl extends AbstractDAOImpl implements UserProfileHa
         }
         return profile;
 
+    }
+
+    @Override
+    public void saveAttribute(String userName, String name, String value) throws Exception {
+        if (!SINGLE_WRITE_ATTRIBUTES.contains(name)) {
+            throw new IllegalArgumentException("Profile attribute " + name + " isn't one written on its own");
+        }
+        User user = orgService.getUserHandler().findUserByName(userName, UserStatus.ANY);
+        if (user == null) {
+            throw new InvalidNameException("User " + userName + " not exists");
+        }
+        // Treat empty strings as null, as a profile save does
+        Attribute attribute = new SimpleAttribute(name, "".equals(value) ? null : value);
+        try {
+            getIdentitySession().getAttributesManager().updateAttributes(user.getUserName(), new Attribute[] { attribute });
+        } catch (Exception e) {
+            handleException("Identity operation error: ", e);
+        } finally {
+            orgService.flush();
+        }
+        onUserProfileWritten(user.getUserName());
     }
 
     public void setProfile(String userName, UserProfile profile) throws Exception{

@@ -74,6 +74,26 @@ public interface LayoutService {
   void save(PortalConfig config);
 
   /**
+   * Writes one of the site properties a whole-site save never changes
+   * (<code>consent</code>, <code>languages</code>, <code>mobileOrder</code>),
+   * and nothing else of the site, together with the given work: both are
+   * committed in one transaction this call begins, or none is. The site row
+   * is locked first, so two writers of one site wait for each other. Once
+   * committed, PORTAL_CONFIG_UPDATED is broadcast.
+   *
+   * @param siteKey {@link SiteKey} of an existing site
+   * @param name name of the property
+   * @param value value of the property, null to remove it
+   * @param work what to commit with the property, may be null
+   * @throws IllegalArgumentException when the property isn't one of those
+   * @throws IllegalStateException when a transaction is already active on
+   *           the current thread: the write wouldn't be committed by this
+   *           call, nor could it be notified once committed; or when the
+   *           site doesn't exist
+   */
+  void updateSiteProperty(SiteKey siteKey, String name, String value, Runnable work);
+
+  /**
    * This method should load the PortalConfig object from db according to the
    * portalName
    *

@@ -40,6 +40,25 @@ public interface SiteDAO extends GenericDAO<SiteEntity, Long> {
    */
   SiteEntity refresh(SiteEntity entity);
 
+  /**
+   * Reads the site row from the database under a write lock held until the
+   * current transaction ends, bypassing the state already loaded in the
+   * current persistence context
+   *
+   * @param id technical identifier of the site
+   * @return the entity read under the lock, null when the site doesn't exist
+   */
+  SiteEntity findForUpdate(Long id);
+
+  /**
+   * Reads the stored properties of a site under a write lock on its row, held
+   * until the current transaction ends
+   *
+   * @param id technical identifier of the site
+   * @return the stored properties as JSON, null when the site doesn't exist
+   */
+  String findPropertiesForUpdate(Long id);
+
   List<SiteEntity> findByType(SiteType siteType);
 
   List<SiteKey> findSiteKey(SiteType siteType);

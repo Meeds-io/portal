@@ -39,6 +39,18 @@ public class InMemorySiteDAO extends AbstractInMemoryDAO<SiteEntity> implements 
   }
 
   @Override
+  public SiteEntity findForUpdate(Long id) {
+    // No lock in memory
+    return find(id);
+  }
+
+  @Override
+  public String findPropertiesForUpdate(Long id) {
+    SiteEntity entity = find(id);
+    return entity == null ? null : entity.getProperties();
+  }
+
+  @Override
   public SiteEntity findByKey(SiteKey siteKey) {
     return entities.values()
                    .stream()
