@@ -25,9 +25,11 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Random;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -61,6 +63,7 @@ import org.exoplatform.portal.config.model.Page;
 import org.exoplatform.portal.config.model.PersistentApplicationState;
 import org.exoplatform.portal.config.model.PortalConfig;
 import org.exoplatform.portal.config.model.TransientApplicationState;
+import org.exoplatform.portal.jdbc.entity.ComponentEntity.TYPE;
 import org.exoplatform.portal.jdbc.entity.PageEntity;
 import org.exoplatform.portal.jdbc.entity.SiteEntity;
 import org.exoplatform.portal.mop.EventType;
@@ -70,6 +73,7 @@ import org.exoplatform.portal.mop.SiteType;
 import org.exoplatform.portal.mop.dao.ContainerDAO;
 import org.exoplatform.portal.mop.dao.PageDAO;
 import org.exoplatform.portal.mop.dao.SiteDAO;
+import org.exoplatform.portal.mop.dao.WindowDAO;
 import org.exoplatform.portal.mop.navigation.NavigationContext;
 import org.exoplatform.portal.mop.navigation.NavigationState;
 import org.exoplatform.portal.mop.navigation.NodeContext;
@@ -87,6 +91,7 @@ import org.exoplatform.portal.mop.storage.cache.CachePageStorage;
 import org.exoplatform.portal.mop.storage.cache.CacheSiteStorage;
 import org.exoplatform.portal.pom.data.ComponentData;
 import org.exoplatform.portal.pom.data.ContainerData;
+import org.exoplatform.portal.pom.data.MappedAttributes;
 import org.exoplatform.portal.pom.data.PortalData;
 import org.exoplatform.portal.pom.spi.portlet.Portlet;
 import org.exoplatform.portal.pom.spi.portlet.PortletBuilder;
@@ -657,6 +662,33 @@ public class TestDataStorage extends AbstractKernelTest {
     // assertEquals(PortletState.create("portal#test:/web/FooterPortlet/footer"),
     // ((Application)container.getChildren().get(1)).getInstanceState());
     assertEquals(app3Id, container.getChildren().get(1).getStorageId());
+  }
+
+  /**
+   * An application removed from a nested container of the page model is
+   * deleted from the database by the page save: its window row and its id in
+   * the stored page body. Its permissions are not deleted by the save; a caller
+   * that removes an application deletes them itself (layout's
+   * LayoutApplicationReferenceUpgradePlugin).
+   */
+  public void testSavePageDeletesTheWindowRemovedFromANestedContainer() throws Exception {
+    PageKey pageKey = createPageWithTwoNestedWindows("removedNestedWindow");
+    Page page = storage_.getPage(pageKey.format());
+    Container nested = (Container) ((Container) page.getChildren().get(0)).getChildren().get(0);
+    long keptWindowId = Long.parseLong(nested.getChildren().get(0).getStorageId());
+    long removedWindowId = Long.parseLong(nested.getChildren().get(1).getStorageId());
+    assertNotNull(getComponent(WindowDAO.class).find(removedWindowId));
+    assertTrue(storedWindowIds(pageKey).contains(removedWindowId));
+
+    nested.getChildren().remove(1);
+    storage_.save(page);
+    restartTransaction();
+
+    assertNull(getComponent(WindowDAO.class).find(removedWindowId));
+    assertNotNull(getComponent(WindowDAO.class).find(keptWindowId));
+    Set<Long> storedWindowIds = storedWindowIds(pageKey);
+    assertFalse(storedWindowIds.contains(removedWindowId));
+    assertTrue(storedWindowIds.contains(keptWindowId));
   }
 
   public void testClone() throws Exception {
@@ -1337,6 +1369,48 @@ public class TestDataStorage extends AbstractKernelTest {
       }).get(30, TimeUnit.SECONDS);
     } finally {
       executor.shutdownNow();
+    }
+  }
+
+  private PageKey createPageWithTwoNestedWindows(String siteName) throws Exception {
+    createSite(SiteType.PORTAL, siteName);
+    Application kept = new Application();
+    kept.setState(new TransientApplicationState("test/kept", null));
+    Application removed = new Application();
+    removed.setState(new TransientApplicationState("test/removed", null));
+    Container nested = new Container();
+    nested.setTemplate("test");
+    nested.setChildren(new ArrayList<>(List.of(kept, removed)));
+    Container root = new Container();
+    root.setTemplate("test");
+    root.setChildren(new ArrayList<>(List.of(nested)));
+    Page page = new Page();
+    page.setOwnerType(PortalConfig.PORTAL_TYPE);
+    page.setOwnerId(siteName);
+    page.setName("foo");
+    page.setChildren(new ArrayList<>(List.of(root)));
+    pageService.savePage(new PageContext(page.getPageKey(), null));
+    pageService.save(page.build());
+    restartTransaction();
+    return page.getPageKey();
+  }
+
+  private Set<Long> storedWindowIds(PageKey pageKey) throws Exception {
+    PageEntity pageEntity = getComponent(PageDAO.class).findByKey(pageKey);
+    Set<Long> ids = new HashSet<>();
+    collectWindowIds((JSONArray) new JSONParser().parse(pageEntity.getPageBody()), ids);
+    return ids;
+  }
+
+  private void collectWindowIds(JSONArray body, Set<Long> ids) {
+    for (Object item : body) {
+      JSONObject component = (JSONObject) item;
+      TYPE type = TYPE.valueOf(component.get(MappedAttributes.TYPE.getName()).toString());
+      if (type == TYPE.WINDOW) {
+        ids.add(Long.parseLong(component.get(MappedAttributes.ID.getName()).toString()));
+      } else if (type == TYPE.CONTAINER && component.get("children") != null) {
+        collectWindowIds((JSONArray) component.get("children"), ids);
+      }
     }
   }
 
