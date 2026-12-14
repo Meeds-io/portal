@@ -517,7 +517,7 @@ public class UserRestResourcesV1 implements ResourceContainer {
       try {
         RequestLifeCycle.restartTransaction();
       } finally {
-        revokeSessions(user.getUserName(), isSameUser ? getSessionId(request) : null);
+        revokeSessions(user.getUserName(), getKeptSessionId(request, identity.getUserId(), user));
       }
       return Response.noContent().build();
     } catch (Exception e) {
@@ -722,9 +722,9 @@ public class UserRestResourcesV1 implements ResourceContainer {
 
   /**
    * Ends the sessions of an account once its new password is committed. A
-   * change the account made itself keeps the session it was made from; a
-   * change made by an administrator keeps none. A failure is logged and does
-   * not undo the change.
+   * change the account makes to its own password keeps the session it was
+   * made from, whether its login is spelled as stored or not; any other change
+   * keeps none. A failure is logged and does not undo the change.
    */
   private void revokeSessions(String username, String keptSessionId) {
     try {
@@ -737,6 +737,35 @@ public class UserRestResourcesV1 implements ResourceContainer {
   private static String getSessionId(HttpServletRequest request) {
     HttpSession session = request.getSession(false);
     return session == null ? null : session.getId();
+  }
+
+  /**
+   * The session an account keeps when its password changes: the one the
+   * change was made from, when the current user is the changed account itself.
+   * A user id equal to the stored login of the changed account needs no read.
+   * Any other is resolved to the login its account stores, which is compared
+   * with the stored login of the changed account, whatever spelling the
+   * current user signed in with. A current user whose account cannot be read
+   * is not taken for the changed account: no session is kept.
+   *
+   * @param request the request the change was made from
+   * @param currentUserId the user id of the current identity
+   * @param changedUser the account whose password changed, as stored
+   * @return the id of the session to keep, null when none is kept
+   */
+  private String getKeptSessionId(HttpServletRequest request, String currentUserId, User changedUser) {
+    if (StringUtils.equals(currentUserId, changedUser.getUserName())) {
+      return getSessionId(request);
+    }
+    try {
+      User currentUser = organizationService.getUserHandler().findUserByName(currentUserId, UserStatus.ANY);
+      if (currentUser != null && StringUtils.equals(currentUser.getUserName(), changedUser.getUserName())) {
+        return getSessionId(request);
+      }
+    } catch (Exception e) {
+      LOG.debug("The account of user {} could not be read, no session of user {} is kept", currentUserId, changedUser.getUserName(), e);
+    }
+    return null;
   }
 
   /**

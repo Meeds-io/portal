@@ -194,6 +194,51 @@ public class UserRestResourcesTest extends BaseRestServicesTestCase {
     verify(sessionRevocationService).revokeSessions(USER_1, null);
   }
 
+  /**
+   * The account that signs in with another spelling of its login than the one
+   * it stores is the changed account: its session is kept
+   */
+  public void testAdminChangingOwnPasswordUnderAnotherSpellingOfTheLoginKeepsTheSession() throws Exception {
+    when(userHandler.findUserByName(eq("John"), any(UserStatus.class))).thenReturn(new UserImpl("john"));
+    when(userHandler.findUserByName(eq("john"), any(UserStatus.class))).thenReturn(new UserImpl("john"));
+
+    MockHttpServletRequest httpRequest = changePasswordAsConfirmedAdministrator("John", "john");
+
+    verify(sessionRevocationService).revokeSessions("john", httpRequest.getSession(false).getId());
+  }
+
+  /**
+   * An administrator whose own account is another account than the changed
+   * one keeps none of the changed account's sessions
+   */
+  public void testAdminChangingAnotherPasswordKeepsNoSessionWhenTheirOwnAccountIsRead() throws Exception {
+    when(userHandler.findUserByName(eq("Jane"), any(UserStatus.class))).thenReturn(new UserImpl("jane"));
+
+    changePasswordAsConfirmedAdministrator("Jane", USER_1);
+
+    verify(sessionRevocationService).revokeSessions(USER_1, null);
+  }
+
+  public void testAdminChangingPasswordKeepsNoSessionWhenTheirAccountCannotBeRead() throws Exception {
+    when(userHandler.findUserByName(eq("John"), any(UserStatus.class))).thenThrow(new IllegalStateException("organization down"));
+    when(userHandler.findUserByName(eq("john"), any(UserStatus.class))).thenReturn(new UserImpl("john"));
+
+    changePasswordAsConfirmedAdministrator("John", "john");
+
+    // The change is made, and ends every session of the account
+    verify(changePasswordConnector).changePassword("john", "newPassword1");
+    verify(sessionRevocationService).revokeSessions("john", null);
+  }
+
+  public void testAdminChangingPasswordKeepsNoSessionWhenTheirAccountIsNotFound() throws Exception {
+    when(userHandler.findUserByName(eq("John"), any(UserStatus.class))).thenReturn(null);
+    when(userHandler.findUserByName(eq("john"), any(UserStatus.class))).thenReturn(new UserImpl("john"));
+
+    changePasswordAsConfirmedAdministrator("John", "john");
+
+    verify(sessionRevocationService).revokeSessions("john", null);
+  }
+
   public void testChangePasswordUserNotFoundError() throws Exception {
     // Given
     String path = getChangePasswordPath(USER_2);
@@ -277,6 +322,33 @@ public class UserRestResourcesTest extends BaseRestServicesTestCase {
     assertEquals(String.valueOf(resp.getEntity()), 204, resp.getStatus());
     // a change the account made itself keeps the session it was made from
     verify(sessionRevocationService).revokeSessions(USER_1, httpRequest.getSession(false).getId());
+  }
+
+  /**
+   * A user id equal to the stored login is the changed account itself: its
+   * session is kept without a second read of the account, which may fail
+   */
+  public void testSameUserKeepsTheSessionWhenTheirAccountCannotBeReadAgain() throws Exception {
+    String path = getChangePasswordPath(USER_1);
+    MockHttpServletRequest httpRequest = getChangePasswordRequest(path, "currentPassword", "newPassword1");
+    EnvironmentContext envctx = new EnvironmentContext();
+    envctx.put(HttpServletRequest.class, httpRequest);
+    startUserSession(USER_1);
+    when(userHandler.authenticate(USER_1, "currentPassword")).thenReturn(true);
+    // The first read is the changed account's, the next would be the current user's
+    when(userHandler.findUserByName(eq(USER_1), any(UserStatus.class))).thenReturn(new UserImpl(USER_1))
+                                                                       .thenThrow(new IllegalStateException("organization down"));
+
+    ContainerResponse resp = launcher.service("PATCH",
+                                              path,
+                                              "",
+                                              getChangePasswordHeaders(),
+                                              getChangePasswordData("currentPassword", "newPassword1"),
+                                              envctx);
+
+    assertEquals(String.valueOf(resp.getEntity()), 204, resp.getStatus());
+    verify(sessionRevocationService).revokeSessions(USER_1, httpRequest.getSession(false).getId());
+    verify(userHandler, times(1)).findUserByName(eq(USER_1), any(UserStatus.class));
   }
 
   public void testAPasswordChangeIsDoneWhenTheRevocationFails() throws Exception {
@@ -865,6 +937,27 @@ public class UserRestResourcesTest extends BaseRestServicesTestCase {
       request.getSession().setAttribute(UserAccountConfirmation.SESSION_ATTRIBUTE, remoteUser);
     }
     return request;
+  }
+
+  /**
+   * The administrator signs in with the confirmed session, and changes the
+   * password of an account the path names: the answer is a success
+   */
+  private MockHttpServletRequest changePasswordAsConfirmedAdministrator(String administrator, String account) throws Exception {
+    String path = getChangePasswordPath(account);
+    MockHttpServletRequest httpRequest = getChangePasswordRequest(path, "currentPassword", "newPassword1", administrator, true);
+    startUserSession(administrator);
+    when(userACL.isAdministrator(ConversationState.getCurrent().getIdentity())).thenReturn(true);
+
+    ContainerResponse resp = launcher.service("PATCH",
+                                              path,
+                                              "",
+                                              getChangePasswordHeaders(),
+                                              getChangePasswordData("currentPassword", "newPassword1"),
+                                              requestContext(httpRequest));
+
+    assertEquals(String.valueOf(resp.getEntity()), 204, resp.getStatus());
+    return httpRequest;
   }
 
   private byte[] getChangePasswordData(String currentPassword, String newPassword) {
