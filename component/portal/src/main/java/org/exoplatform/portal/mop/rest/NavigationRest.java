@@ -21,6 +21,7 @@ package org.exoplatform.portal.mop.rest;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 
 import javax.ws.rs.DefaultValue;
 import javax.ws.rs.GET;
@@ -38,6 +39,7 @@ import org.exoplatform.container.ExoContainerContext;
 import org.exoplatform.portal.config.UserACL;
 import org.exoplatform.portal.config.UserPortalConfig;
 import org.exoplatform.portal.config.UserPortalConfigService;
+import org.exoplatform.portal.localization.LocaleContextInfoUtils;
 import org.exoplatform.portal.mop.SiteKey;
 import org.exoplatform.portal.mop.SiteType;
 import org.exoplatform.portal.mop.Visibility;
@@ -178,7 +180,10 @@ public class NavigationRest implements ResourceContainer {
                                          @Parameter(description = "to expand the navigation breadcrumb")
                                          @DefaultValue("false")
                                          @QueryParam("expandBreadcrumb")
-                                         boolean expandBreadcrumb) {
+                                         boolean expandBreadcrumb,
+                                         @Parameter(description = "Language of the labels, one of the platform's languages; the user's own language, or the platform's default one for an anonymous caller, when absent or unknown")
+                                         @QueryParam("lang")
+                                         String lang) {
     // this function return nodes and not navigations
     if (StringUtils.isBlank(siteTypeName)) {
       return Response.status(400).build();
@@ -193,7 +198,8 @@ public class NavigationRest implements ResourceContainer {
                           includeGlobal,
                           expand,
                           temporalCheck,
-                          expandBreadcrumb);
+                          expandBreadcrumb,
+                          lang);
   }
 
   private Response getNavigations(HttpServletRequest request, // NOSONAR
@@ -205,7 +211,8 @@ public class NavigationRest implements ResourceContainer {
                                   boolean includeGlobal,
                                   boolean expand,
                                   boolean temporalCheck,
-                                  boolean expandBreadcrumb) {
+                                  boolean expandBreadcrumb,
+                                  String lang) {
     String username = request.getRemoteUser();
     if (StringUtils.equals(username, IdentityConstants.ANONIM)) {
       username = null;
@@ -242,7 +249,9 @@ public class NavigationRest implements ResourceContainer {
     }
 
     try {
-      UserPortalConfig userPortalConfig = portalConfigService.getUserPortalConfig(portalName, username);
+      Locale locale = LocaleContextInfoUtils.getConfiguredLocale(lang);
+      UserPortalConfig userPortalConfig = locale == null ? portalConfigService.getUserPortalConfig(portalName, username) :
+                                                         portalConfigService.getUserPortalConfig(portalName, username, locale);
       if (userPortalConfig == null) {
         return Response.status(404).build();
       }

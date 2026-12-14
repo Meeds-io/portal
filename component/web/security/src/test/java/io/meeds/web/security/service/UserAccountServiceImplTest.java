@@ -166,9 +166,14 @@ public class UserAccountServiceImplTest {
 
     LocaleConfig english = mock(LocaleConfig.class);
     lenient().when(english.getLocaleName()).thenReturn("en");
+    lenient().when(english.getLocale()).thenReturn(Locale.ENGLISH);
     LocaleConfig french = mock(LocaleConfig.class);
     lenient().when(french.getLocaleName()).thenReturn("fr");
-    lenient().when(localeConfigService.getLocalConfigs()).thenReturn(List.of(english, french));
+    lenient().when(french.getLocale()).thenReturn(Locale.FRENCH);
+    LocaleConfig brazilian = mock(LocaleConfig.class);
+    lenient().when(brazilian.getLocaleName()).thenReturn("pt_BR");
+    lenient().when(brazilian.getLocale()).thenReturn(Locale.of("pt", "BR"));
+    lenient().when(localeConfigService.getLocalConfigs()).thenReturn(List.of(english, french, brazilian));
 
     lenient().when(userHandler.findUsersByQuery(any(), eq(UserStatus.ANY))).thenReturn(usersByEmail);
     lenient().when(usersByEmail.getSize()).thenReturn(0);
@@ -242,6 +247,14 @@ public class UserAccountServiceImplTest {
       storedProfile = invocation.getArgument(0);
       return null;
     }).when(userProfileHandler).saveUserProfile(any(), eq(true));
+    // The language is written alone: what the store then holds is the profile with that attribute changed
+    lenient().doAnswer(invocation -> {
+      if (storedProfile == null) {
+        storedProfile = new UserProfileImpl(invocation.getArgument(0));
+      }
+      storedProfile.setAttribute(invocation.getArgument(1), invocation.getArgument(2));
+      return null;
+    }).when(userProfileHandler).saveAttribute(anyString(), eq("user.language"), any());
   }
 
   @Test
@@ -293,6 +306,7 @@ public class UserAccountServiceImplTest {
     verify(membershipHandler).clearMembershipCache(login);
     verify(userHandler, never()).setEnabled(anyString(), any(Boolean.class), any(Boolean.class));
     verify(userProfileHandler, never()).saveUserProfile(any(), any(Boolean.class));
+    verify(userProfileHandler, never()).saveAttribute(anyString(), anyString(), any());
   }
 
   @Test
@@ -453,6 +467,22 @@ public class UserAccountServiceImplTest {
     verify(userHandler, never()).createUser(any(), any(Boolean.class));
   }
 
+  /**
+   * A language is accepted by either form of its name and stored under the
+   * name the platform gives it; a language alone doesn't name its regional
+   * variant
+   */
+  @Test
+  public void testCreateUserStoresTheLanguageUnderThePlatformName() throws Exception {
+    userAccountService.createUser(account("jdoe", null, "pt-BR", null), Locale.ENGLISH);
+    assertEquals("pt_BR", storedProfile.getAttribute("user.language"));
+
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                                              () -> userAccountService.createUser(account("jane", null, "pt", null),
+                                                                                  Locale.ENGLISH));
+    assertEquals(UserAccountService.LANGUAGE_INVALID, e.getMessage());
+  }
+
   @Test
   public void testCreateUserStoresTheLanguage() throws Exception {
     userAccountService.createUser(account("jdoe", null, "fr", null), Locale.ENGLISH);
@@ -477,7 +507,9 @@ public class UserAccountServiceImplTest {
     assertEquals("fr", userAccountService.getLanguage("jdoe"));
     // The language already stored is not written again
     userAccountService.updateUser(edit("Jane", "Doe", EMAIL, "fr", true, null), Locale.ENGLISH, "admin");
-    verify(userProfileHandler, times(1)).saveUserProfile(any(), eq(true));
+    // Alone, never with the rest of the profile as this request read it
+    verify(userProfileHandler, times(1)).saveAttribute("jdoe", "user.language", "fr");
+    verify(userProfileHandler, never()).saveUserProfile(any(), any(Boolean.class));
 
     IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                                               () -> userAccountService.updateUser(edit("Janet", "Doe", EMAIL, "xx", true, null),
@@ -602,7 +634,7 @@ public class UserAccountServiceImplTest {
   @Test
   public void testCreateUserReportsEveryMissingPartInOrder() throws Exception {
     doThrow(new IllegalStateException("store down")).when(membershipHandler).linkMembership(any(), any(), any(), eq(true));
-    doThrow(new IllegalStateException("store down")).when(userProfileHandler).saveUserProfile(any(), eq(true));
+    doThrow(new IllegalStateException("store down")).when(userProfileHandler).saveAttribute(anyString(), anyString(), any());
     doThrow(new IllegalStateException("store down")).when(userHandler).setEnabled(anyString(), eq(false), eq(true));
     UserAccount account = account("jdoe", null, "fr", "administrator");
     account.setEnabled(false);
@@ -937,7 +969,7 @@ public class UserAccountServiceImplTest {
     assertIncomplete(edit("Jane", "Doe", EMAIL, null, false, null));
 
     storedAccount(true);
-    doNothing().when(userProfileHandler).saveUserProfile(any(), eq(true));
+    doNothing().when(userProfileHandler).saveAttribute(anyString(), anyString(), any());
     assertIncomplete(edit("Jane", "Doe", EMAIL, "fr", true, null));
   }
 

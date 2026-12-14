@@ -24,12 +24,16 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 
 import org.junit.After;
 import org.junit.Before;
@@ -205,6 +209,35 @@ public class NavigationRestTest extends BaseRestServicesTestCase {
     assertEquals(1, resultUserNodes.get(0).getPageAccessPermissions().length);
     assertEquals("Everyone", resultUserNodes.get(0).getPageAccessPermissions()[0]);
     assertEquals("www.test.com", resultUserNodes.get(0).getPageLink());
+  }
+
+  @Test
+  public void testGetSiteNavigationInAnAskedLanguage() throws Exception {
+    startUserSession("root1");
+    UserPortalConfig userPortalConfig = mock(UserPortalConfig.class);
+    UserPortal userPortal = mock(UserPortal.class);
+    when(userPortalConfig.getUserPortal()).thenReturn(userPortal);
+    when(userPortal.getNodes(any(SiteType.class), any(Scope.class), any(UserNodeFilterConfig.class), anyBoolean()))
+                                                                                                                .thenReturn(new ArrayList<>());
+    when(portalConfigService.getUserPortalConfig(anyString(), anyString())).thenReturn(userPortalConfig);
+    when(portalConfigService.getUserPortalConfig(anyString(), anyString(), any(Locale.class))).thenReturn(userPortalConfig);
+
+    // One of the platform's languages: the labels are built in it
+    assertEquals(200, getNavigations("/v1/navigations/PORTAL?siteName=SiteName&lang=fr").getStatus());
+    verify(portalConfigService, times(1)).getUserPortalConfig("SiteName", "root", Locale.FRENCH);
+    verify(portalConfigService, never()).getUserPortalConfig(anyString(), anyString());
+
+    // Not one of them, or none: the user's own language, as before
+    assertEquals(200, getNavigations("/v1/navigations/PORTAL?siteName=SiteName&lang=xx").getStatus());
+    assertEquals(200, getNavigations("/v1/navigations/PORTAL?siteName=SiteName").getStatus());
+    verify(portalConfigService, times(2)).getUserPortalConfig("SiteName", "root");
+    verify(portalConfigService, times(1)).getUserPortalConfig(anyString(), anyString(), any(Locale.class));
+  }
+
+  private ContainerResponse getNavigations(String path) throws Exception {
+    EnvironmentContext envctx = new EnvironmentContext();
+    envctx.put(HttpServletRequest.class, new MockHttpServletRequest(path, null, 0, "GET", null));
+    return launcher.service("GET", path, "", null, null, envctx);
   }
 
   @Test
