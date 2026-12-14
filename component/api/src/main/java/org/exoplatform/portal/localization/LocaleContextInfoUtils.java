@@ -183,6 +183,9 @@ public class LocaleContextInfoUtils {
    * @param request current request, may be null
    */
   public static void setSiteLocales(LocaleContextInfo localeCtx, PortalConfig site, HttpServletRequest request) {
+    if (site == null) {
+      return;
+    }
     List<Locale> siteLocales = getSiteLocales(site);
     if (siteLocales.isEmpty()) {
       return;

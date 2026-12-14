@@ -147,4 +147,17 @@ public class LocaleContextInfoUtilsTest {
     assertNull(context.getSiteChoiceLocale());
   }
 
+  @Test
+  public void testRequestWithoutASiteLeavesTheContextUnchanged() {
+    when(request.getCookies()).thenReturn(new Cookie[] { new Cookie("SITE_LOCALE_12", "fr") });
+    LocaleContextInfo context = new LocaleContextInfo();
+    context.setBrowserLocales(List.of(Locale.ENGLISH));
+    LocaleContextInfoUtils.setSiteLocales(context, null, request);
+
+    assertFalse(context.hasSiteLocales());
+    assertNull(context.getPortalLocale());
+    assertNull(context.getSiteChoiceLocale());
+    assertEquals(List.of(Locale.ENGLISH), context.getBrowserLocales());
+  }
+
 }
