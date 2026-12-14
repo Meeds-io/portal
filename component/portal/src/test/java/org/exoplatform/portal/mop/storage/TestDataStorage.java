@@ -1293,6 +1293,18 @@ public class TestDataStorage extends AbstractKernelTest {
                getComponent(ContainerDAO.class).find(Long.parseLong(savedContainerId)));
   }
 
+  /**
+   * Writes a site property as its callers do, outside any transaction: the
+   * one a subclass runs each test in is committed first
+   */
+  private void updateSiteProperty(SiteKey siteKey, String name, String value, Runnable work) {
+    EntityManager entityManager = getContainer().getComponentInstanceOfType(EntityManagerService.class).getEntityManager();
+    if (entityManager != null && entityManager.getTransaction().isActive()) {
+      entityManager.getTransaction().commit();
+    }
+    storage_.updateSiteProperty(siteKey, name, value, work);
+  }
+
   public void testUpdateSitePropertyWritesThePropertyAndNotifiesOnceCommitted() throws Exception {
     SiteKey siteKey = SiteKey.portal("sitePropertyWrite");
     createSite(SiteType.PORTAL, siteKey.getName());
@@ -1308,13 +1320,13 @@ public class TestDataStorage extends AbstractKernelTest {
       }
     });
 
-    storage_.updateSiteProperty(siteKey, "languages", "en,fr", null);
+    updateSiteProperty(siteKey, "languages", "en,fr", null);
     restartTransaction();
 
     assertEquals("en,fr", storage_.getPortalConfig(siteKey).getProperty("languages"));
     assertEquals("The listener reads the property as committed", List.of("en,fr"), seenByListener);
 
-    storage_.updateSiteProperty(siteKey, "languages", null, null);
+    updateSiteProperty(siteKey, "languages", null, null);
     restartTransaction();
     assertNull(storage_.getPortalConfig(siteKey).getProperty("languages"));
   }
@@ -1322,11 +1334,11 @@ public class TestDataStorage extends AbstractKernelTest {
   public void testUpdateSitePropertyIsNotCommittedWhenItsWorkFails() throws Exception {
     SiteKey siteKey = SiteKey.portal("sitePropertyWorkFails");
     createSite(SiteType.PORTAL, siteKey.getName());
-    storage_.updateSiteProperty(siteKey, "languages", "en", null);
+    updateSiteProperty(siteKey, "languages", "en", null);
     restartTransaction();
     events.clear();
 
-    assertThrows(IllegalArgumentException.class, () -> storage_.updateSiteProperty(siteKey, "languages", "en,fr", () -> {
+    assertThrows(IllegalArgumentException.class, () -> updateSiteProperty(siteKey, "languages", "en,fr", () -> {
       throw new IllegalArgumentException("work fails");
     }));
     restartTransaction();
@@ -1348,14 +1360,14 @@ public class TestDataStorage extends AbstractKernelTest {
     // The site doesn't exist: the work isn't run
     boolean[] workRun = new boolean[1];
     assertThrows(IllegalStateException.class,
-                 () -> storage_.updateSiteProperty(SiteKey.portal("sitePropertyNoSuchSite"),
+                 () -> updateSiteProperty(SiteKey.portal("sitePropertyNoSuchSite"),
                                                    "languages",
                                                    "en,fr",
                                                    () -> workRun[0] = true));
     assertFalse(workRun[0]);
     restartTransaction();
 
-    storage_.updateSiteProperty(siteKey,
+    updateSiteProperty(siteKey,
                                 "languages",
                                 "en,fr",
                                 () -> modelStorage.saveProperty(otherSiteKey, "consent", "written by the work", null));
@@ -1364,7 +1376,7 @@ public class TestDataStorage extends AbstractKernelTest {
     assertEquals("written by the work", storage_.getPortalConfig(otherSiteKey).getProperty("consent"));
 
     // The work wrote, then failed: neither write is committed
-    assertThrows(IllegalArgumentException.class, () -> storage_.updateSiteProperty(siteKey, "languages", "de", () -> {
+    assertThrows(IllegalArgumentException.class, () -> updateSiteProperty(siteKey, "languages", "de", () -> {
       modelStorage.saveProperty(otherSiteKey, "consent", "rolled back", null);
       throw new IllegalArgumentException("work fails after its write");
     }));
@@ -1379,10 +1391,12 @@ public class TestDataStorage extends AbstractKernelTest {
     createSite(SiteType.PORTAL, siteKey.getName());
     restartTransaction();
 
-    assertThrows(IllegalArgumentException.class, () -> storage_.updateSiteProperty(siteKey, "label", "other", null));
+    assertThrows(IllegalArgumentException.class, () -> updateSiteProperty(siteKey, "label", "other", null));
 
     EntityManager entityManager = getComponent(EntityManagerService.class).getEntityManager();
-    entityManager.getTransaction().begin();
+    if (!entityManager.getTransaction().isActive()) {
+      entityManager.getTransaction().begin();
+    }
     try {
       assertThrows(IllegalStateException.class, () -> storage_.updateSiteProperty(siteKey, "languages", "en,fr", null));
     } finally {
@@ -1395,7 +1409,7 @@ public class TestDataStorage extends AbstractKernelTest {
   public void testSaveSiteKeepsThePropertiesWrittenOnTheirOwn() throws Exception {
     SiteKey siteKey = SiteKey.portal("sitePropertyKept");
     createSite(SiteType.PORTAL, siteKey.getName());
-    storage_.updateSiteProperty(siteKey, "consent", "stored", null);
+    updateSiteProperty(siteKey, "consent", "stored", null);
     restartTransaction();
 
     // A site read before the property writes, saved after them
@@ -1404,8 +1418,8 @@ public class TestDataStorage extends AbstractKernelTest {
     staleSite.setProperty("languages", "stale");
     staleSite.setProperty("anyOther", "saved");
     inAnotherRequest(() -> {
-      storage_.updateSiteProperty(siteKey, "languages", "en,fr", null);
-      storage_.updateSiteProperty(siteKey, "consent", null, null);
+      updateSiteProperty(siteKey, "languages", "en,fr", null);
+      updateSiteProperty(siteKey, "consent", null, null);
       return null;
     });
     storage_.save(staleSite);
