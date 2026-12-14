@@ -192,9 +192,9 @@ class RememberMeLoginModuleTest {
   }
 
   /**
-   * A token issued after a revocation, or at its very time, supplies the
-   * identity of its user and records its issue time on the request, which is
-   * what the guard of the sessions then reads
+   * A token issued after a revocation supplies the identity of its user and
+   * records its issue time on the request, which is what the guard of the
+   * sessions then reads
    */
   @Test
   void aTokenIssuedAfterARevocationSuppliesItsIdentityAndRecordsItsIssueTime() throws Exception {
@@ -206,14 +206,17 @@ class RememberMeLoginModuleTest {
     assertIdentitySupplied(10_001L);
   }
 
+  /**
+   * ... and one issued at the very time of it supplies none
+   */
   @Test
-  void aTokenIssuedAtTheTimeOfARevocationSuppliesItsIdentity() throws Exception {
+  void aTokenIssuedAtTheTimeOfARevocationSuppliesNoIdentity() throws Exception {
     holdRevocation(USERNAME, 10_000L);
     when(cookieTokenService.getIssueTime(TOKEN)).thenReturn(10_000L);
 
     assertTrue(module.login());
 
-    assertIdentitySupplied(10_000L);
+    assertNoIdentity();
   }
 
   @Test

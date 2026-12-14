@@ -237,8 +237,9 @@ public class LoginHandler extends JspBasedWebHandler {
           SignInTimeUtils.recordSignIn(request, storedUsername, signInTime);
           LOG.debug("User {} authenticated successfuly.", username);
 
-          // Handle remember me
-          addRememberMeCookie(request, response, storedUsername);
+          // Handle remember me: the token is issued at the time the sign-in
+          // started, as its session records it
+          addRememberMeCookie(request, response, storedUsername, signInTime);
         } catch (Exception e) {
           LOG.debug("User {} authentication failed.", username, e);
           status = LoginStatus.FAILED;
@@ -346,12 +347,15 @@ public class LoginHandler extends JspBasedWebHandler {
     return null;
   }
 
-  private void addRememberMeCookie(HttpServletRequest request, HttpServletResponse response, String username) {
+  private void addRememberMeCookie(HttpServletRequest request,
+                                   HttpServletResponse response,
+                                   String username,
+                                   long signInTime) {
     String rememberme = request.getParameter(LoginUtils.COOKIE_NAME);
     if ("true".equals(rememberme) || "on".equals(rememberme)) {
       // Create token for credentials
       CookieTokenService tokenService = AbstractTokenService.getInstance(CookieTokenService.class);
-      String cookieToken = tokenService.createToken(username);
+      String cookieToken = tokenService.createToken(username, signInTime);
       if (LOG.isDebugEnabled()) {
         LOG.debug("Found a remember me request parameter, created a persistent token " + cookieToken + " for it and set it up " +
             "in the next response");

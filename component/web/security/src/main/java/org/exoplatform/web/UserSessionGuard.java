@@ -171,8 +171,8 @@ public final class UserSessionGuard {
    * then a second read of that attribute when the single sign-on remembers a
    * sign-in of its user, else one read of the browser's sessions on this
    * node;</li>
-   * <li>with a revocation held and the request's own session signed in at or
-   * after it: the reads of the first item, but for the browser's sessions,
+   * <li>with a revocation held and the request's own session signed in after
+   * it: the reads of the first item, but for the browser's sessions,
    * which are not read. The kept own session is the exception, whatever time
    * it records: it takes the path of the first item, and reads the browser's
    * sessions in the same case;</li>
@@ -185,7 +185,7 @@ public final class UserSessionGuard {
    * reads them a second time;</li>
    * <li>otherwise: the browser's sessions on this node are read once, none when
    * the request carries no session id, and the request's session records the
-   * time found when it is at or after the revocation, so that its next
+   * time found when it is after the revocation, so that its next
    * requests need no such read.</li>
    * </ul>
    * A single sign-on's sign-in is written to the cache when it is first
@@ -203,11 +203,11 @@ public final class UserSessionGuard {
    * kept one than any other id. While a revocation is held, the request's
    * session being not the kept one, the time of the sign-in is, in this order:
    * <ul>
-   * <li>the one the request's own session records for the user, when it is at
-   * or after the revocation;</li>
+   * <li>the one the request's own session records for the user, when it is
+   * after the revocation;</li>
    * <li>else the latest one recorded for the user on the browser's sessions on
    * this node, one per webapp under the same id: the request's own session,
-   * else the session its id names. When it is at or after the revocation, the
+   * else the session its id names. When it is after the revocation, the
    * request's session records it, if it holds no time of the user;</li>
    * <li>else, when the request carries a single sign-on cookie the container
    * resolved, the sign-in remembered for that single sign-on, which the
@@ -216,13 +216,15 @@ public final class UserSessionGuard {
    * <li>else, when the container signed the request in (it has a remote user)
    * and the request has no single sign-on, the current time, whatever its
    * session: a sign-in the container makes without a single sign-on counts
-   * from that request. The session records it;</li>
+   * from that request, and is served when that time is after the revocation.
+   * The session records it;</li>
    * <li>else the time is unknown.</li>
    * </ul>
-   * An unknown time counts as made before the revocation. With no revocation
-   * held, or for the kept session, the request is served, and its session,
-   * when it records no time for the user, records the sign-in remembered for
-   * its single sign-on, else the current time.
+   * An unknown time counts as made before the revocation, and so does a time
+   * equal to it: a sign-in is served only when made after the change. With no
+   * revocation held, or for the kept session, the request is served, and its
+   * session, when it records no time for the user, records the sign-in
+   * remembered for its single sign-on, else the current time.
    * <p>
    * A single sign-on remembers the earliest time recorded for its user on the
    * browser's sessions, whether a revocation is held or not: with none held,
@@ -257,7 +259,7 @@ public final class UserSessionGuard {
       return false;
     }
     Long sessionSignInTime = session == null ? null : SignInTimeUtils.getSignInTime(session, storedUsername);
-    if (sessionSignInTime != null && sessionSignInTime >= revocation.changedAt()) {
+    if (sessionSignInTime != null && sessionSignInTime > revocation.changedAt()) {
       // Signed in after the change: no other session is read
       if (singleSignOnHash != null) {
         storage.saveSingleSignOnSignIn(singleSignOnHash, new SignInTime(storedUsername, sessionSignInTime));
@@ -269,7 +271,7 @@ public final class UserSessionGuard {
       if (singleSignOnHash != null) {
         storage.saveSingleSignOnSignIn(singleSignOnHash, new SignInTime(storedUsername, signInTime));
       }
-      if (signInTime < revocation.changedAt()) {
+      if (signInTime <= revocation.changedAt()) {
         return true;
       }
       // Served on another webapp's session time: the request's session
@@ -285,12 +287,14 @@ public final class UserSessionGuard {
       }
       storage.saveSingleSignOnSignIn(singleSignOnHash, remembered, new SignInTime(storedUsername, remembered.time()));
       recordFirstSignIn(session, storedUsername, remembered.time());
-      return remembered.time() < revocation.changedAt();
+      return remembered.time() <= revocation.changedAt();
     }
     if (request.getRemoteUser() != null) {
-      // A sign-in the container makes without a single sign-on counts from this request
-      recordFirstSignIn(session, storedUsername, System.currentTimeMillis());
-      return false;
+      // A sign-in the container makes without a single sign-on counts from this
+      // request, made after the change only once the clock is past it
+      long requestTime = System.currentTimeMillis();
+      recordFirstSignIn(session, storedUsername, requestTime);
+      return requestTime <= revocation.changedAt();
     }
     // Signed in by the webapp, at a time not known
     return true;
@@ -347,11 +351,12 @@ public final class UserSessionGuard {
    * @param signInTime the time of the sign-in, in epoch milliseconds
    * @param cacheService the cache service, holding the revocations
    * @return true when a revocation is held for the user and the sign-in is
-   *         before it; a sign-in made at the time of the revocation is not
+   *         before it or at its time: only a sign-in made after the change is
+   *         served
    */
   public static boolean isSignInRevoked(String storedUsername, long signInTime, CacheService cacheService) {
     SessionRevocation revocation = new SessionRevocationStorage(cacheService).getUserRevocation(storedUsername);
-    return revocation != null && signInTime < revocation.changedAt();
+    return revocation != null && signInTime <= revocation.changedAt();
   }
 
   /**

@@ -1023,6 +1023,64 @@ public class UserAccountServiceImplTest {
   }
 
   /**
+   * The identity keeps the login as typed when the logins are case sensitive:
+   * a modifier typed in another case than its account stores it, which the
+   * store resolves, keeps its session as well
+   */
+  @Test
+  public void testAModifierTypedInAnotherCaseThanItsAccountKeepsItsSession() throws Exception {
+    storedAccount(true);
+    when(userHandler.authenticate("jdoe", "LongEnough1")).thenReturn(true);
+    lenient().when(userHandler.findUserByName(eq("JDoe"), eq(UserStatus.ANY))).thenAnswer(invocation -> copy(createdUser));
+
+    userAccountService.updateUser(edit("Jane", "Doe", "jane.new@example.com", null, true, "LongEnough1"),
+                                  Locale.ENGLISH,
+                                  "JDoe",
+                                  "jdoe-session");
+
+    verify(sessionRevocationService, times(2)).revokeSessions("jdoe", "jdoe-session");
+    verify(sessionRevocationService, never()).revokeSessions("jdoe", null);
+  }
+
+  /**
+   * ... while an administrator typed in another case, whose account is
+   * another one, keeps none of the edited account's sessions
+   */
+  @Test
+  public void testAnAdministratorTypedInAnotherCaseKeepsNoneOfTheEditedAccountSessions() throws Exception {
+    storedAccount(true);
+    when(userHandler.authenticate("jdoe", "LongEnough1")).thenReturn(true);
+    lenient().when(userHandler.findUserByName(eq("ADMIN"), eq(UserStatus.ANY))).thenReturn(new UserImpl("admin"));
+
+    userAccountService.updateUser(edit("Jane", "Doe", "jane.new@example.com", null, true, "LongEnough1"),
+                                  Locale.ENGLISH,
+                                  "ADMIN",
+                                  "admin-session");
+
+    verify(sessionRevocationService, times(2)).revokeSessions("jdoe", null);
+    verify(sessionRevocationService, never()).revokeSessions(nullable(String.class), eq("admin-session"));
+  }
+
+  /**
+   * A modifier whose account cannot be read is not taken for the account's
+   * owner: no session is kept, and the update goes on
+   */
+  @Test
+  public void testAModifierWhoseAccountCannotBeReadKeepsNoSession() throws Exception {
+    storedAccount(true);
+    when(userHandler.authenticate("jdoe", "LongEnough1")).thenReturn(true);
+    lenient().when(userHandler.findUserByName(eq("JDoe"), eq(UserStatus.ANY))).thenThrow(new IllegalStateException("IDM down"));
+
+    userAccountService.updateUser(edit("Jane", "Doe", "jane.new@example.com", null, true, "LongEnough1"),
+                                  Locale.ENGLISH,
+                                  "JDoe",
+                                  "jdoe-session");
+
+    assertEquals("jane.new@example.com", createdUser.getEmail());
+    verify(sessionRevocationService, times(2)).revokeSessions("jdoe", null);
+  }
+
+  /**
    * A revocation that fails is logged: the changed password and email stay
    * changed and the update is not reported as failed
    */

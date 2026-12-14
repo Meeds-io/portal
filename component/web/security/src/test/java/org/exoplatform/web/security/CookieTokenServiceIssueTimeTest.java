@@ -22,7 +22,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.Date;
@@ -30,6 +32,7 @@ import java.util.Date;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -90,6 +93,35 @@ class CookieTokenServiceIssueTimeTest {
     assertEquals(50_000L - VALIDITY_MILLIS, service.getIssueTime(TOKEN));
   }
 
+  /**
+   * A token created for a given issue time expires one validity later, which
+   * is the issue time it tells back
+   */
+  @Test
+  void aTokenCreatedForAnIssueTimeExpiresOneValidityAfterIt() throws Exception {
+    String token = service.createToken("john", 50_000L);
+
+    TokenData stored = storedToken();
+    assertEquals("john", stored.getUsername());
+    assertEquals(CookieTokenService.REMEMBER_ME_TOKEN, stored.getTokenType());
+    assertEquals(50_000L + VALIDITY_MILLIS, stored.getExpirationTime().getTime());
+    when(tokenStore.getToken(stored.getTokenId())).thenReturn(stored);
+    assertEquals(50_000L, service.getIssueTime(token));
+  }
+
+  /**
+   * ... and a token created with no issue time is issued when it is created
+   */
+  @Test
+  void aTokenCreatedWithNoIssueTimeIsIssuedWhenItIsCreated() throws Exception {
+    long before = System.currentTimeMillis();
+    service.createToken("john");
+    long after = System.currentTimeMillis();
+
+    long expiresAt = storedToken().getExpirationTime().getTime();
+    assertTrue(expiresAt >= before + VALIDITY_MILLIS && expiresAt <= after + VALIDITY_MILLIS);
+  }
+
   @Test
   void aTokenNotFoundHasNoIssueTime() {
     when(tokenStore.getToken(SELECTOR)).thenReturn(null);
@@ -103,6 +135,12 @@ class CookieTokenServiceIssueTimeTest {
     when(tokenStore.getToken(anyString())).thenThrow(failure);
 
     assertSame(failure, assertThrows(IllegalStateException.class, () -> service.getIssueTime(TOKEN)));
+  }
+
+  private TokenData storedToken() throws Exception {
+    ArgumentCaptor<TokenData> stored = ArgumentCaptor.forClass(TokenData.class);
+    verify(tokenStore).createToken(stored.capture());
+    return stored.getValue();
   }
 
 }

@@ -71,10 +71,30 @@ public class CookieTokenService extends AbstractTokenService<PortalToken, String
   }
 
   public String createToken(String username) {
-    return createToken(username, REMEMBER_ME_TOKEN);
+    return createToken(username, System.currentTimeMillis());
+  }
+
+  /**
+   * Creates a remember-me token issued at a given time rather than at the
+   * time it is created: its expiration time, from which its issue time is
+   * read back ({@link #getIssueTime(String)}), is that time plus the
+   * validity of the tokens. A sign-in issues its token at the time it started,
+   * so that a token created after the sessions of its user were revoked during
+   * the sign-in does not count as issued after that revocation.
+   *
+   * @param username the user the token is issued to
+   * @param issuedAt the time the token is issued, in epoch milliseconds
+   * @return the remember-me token, as its cookie holds it
+   */
+  public String createToken(String username, long issuedAt) {
+    return createToken(username, REMEMBER_ME_TOKEN, issuedAt);
   }
 
   public String createToken(String username, String type) {
+    return createToken(username, type, System.currentTimeMillis());
+  }
+
+  private String createToken(String username, String type, long issuedAt) {
     if (validityMillis < 0) {
       throw new IllegalArgumentException();
     }
@@ -88,7 +108,7 @@ public class CookieTokenService extends AbstractTokenService<PortalToken, String
       String validator = nextRandom();
 
       String hashedRandomString = hashToken(validator + SEPARATOR_CHAR + type);
-      long expirationTimeMillis = System.currentTimeMillis() + validityMillis;
+      long expirationTimeMillis = issuedAt + validityMillis;
       cookieTokenString = selector + SEPARATOR_CHAR + validator;
       try {
         this.tokenStore.createToken(new TokenData(selector,

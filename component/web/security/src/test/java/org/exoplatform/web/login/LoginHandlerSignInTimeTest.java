@@ -24,6 +24,9 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -32,6 +35,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
+import java.util.HashMap;
+import java.util.Map;
 
 import org.gatein.wci.ServletContainer;
 import org.gatein.wci.ServletContainerFactory;
@@ -54,6 +59,9 @@ import org.exoplatform.container.PortalContainer;
 import org.exoplatform.services.cache.CacheService;
 import org.exoplatform.services.cache.ExoCache;
 import org.exoplatform.services.cache.concurrent.ConcurrentFIFOExoCache;
+import org.exoplatform.container.xml.InitParams;
+import org.exoplatform.container.xml.ObjectParameter;
+import org.exoplatform.container.xml.ValuesParam;
 import org.exoplatform.services.listener.ListenerService;
 import org.exoplatform.services.organization.OrganizationService;
 import org.exoplatform.services.organization.User;
@@ -66,6 +74,7 @@ import org.exoplatform.web.ControllerContext;
 import org.exoplatform.web.UserSessionGuard;
 import org.exoplatform.web.login.recovery.PasswordRecoveryService;
 import org.exoplatform.web.security.AuthenticationRegistry;
+import org.exoplatform.web.security.hash.NoSaltedHashService;
 import org.exoplatform.web.security.security.AbstractTokenService;
 import org.exoplatform.web.security.security.CookieTokenService;
 import org.exoplatform.web.security.sso.SSOHelper;
@@ -73,6 +82,8 @@ import org.exoplatform.web.security.sso.SSOHelper;
 import io.meeds.portal.security.service.SecuritySettingService;
 import io.meeds.portal.security.util.SignInTimeUtils;
 import io.meeds.web.security.model.SessionRevocation;
+import io.meeds.web.security.model.TokenData;
+import io.meeds.web.security.storage.PortalTokenStorage;
 import io.meeds.web.security.storage.SessionRevocationStorage;
 
 /**
@@ -229,14 +240,50 @@ public class LoginHandlerSignInTimeTest {
   @Test
   public void testTheRememberMeTokenOfASignInTypedInAnotherCaseIsIssuedUnderTheStoredLogin() throws Exception {
     when(userHandler.findUserByName("JOHN")).thenReturn(user);
-    when(cookieTokenService.createToken("john")).thenReturn("token");
+    when(cookieTokenService.createToken(eq("john"), anyLong())).thenReturn("token");
     request.setParameter("username", "JOHN");
     request.setParameter(LoginUtils.COOKIE_NAME, "true");
 
     loginHandler.execute(context);
 
-    verify(cookieTokenService).createToken("john");
+    verify(cookieTokenService).createToken(eq("john"), anyLong());
     assertEquals("token", response.getCookie(LoginUtils.COOKIE_NAME).getValue());
+  }
+
+  /**
+   * The remember-me token of a sign-in is issued at the time the sign-in
+   * started, as its session records it: a revocation of the user's sessions
+   * stored while the container logs the user in, which deletes the tokens the
+   * user held then, is after the token's issue time, so that every remember-me
+   * check refuses it, whenever the token is created
+   */
+  @Test
+  public void testTheRememberMeTokenOfASignInDuringARevocationIsRefusedByTheRememberMeCheck() throws Exception {
+    CookieTokenService realTokenService = realCookieTokenService();
+    tokenService.when(() -> AbstractTokenService.getInstance(CookieTokenService.class)).thenReturn(realTokenService);
+    ExoCache<String, SessionRevocation> usersCache = new ConcurrentFIFOExoCache<>(SessionRevocationStorage.USERS_CACHE_NAME, 10);
+    CacheService cacheService = mock(CacheService.class);
+    when(cacheService.getCacheInstance(SessionRevocationStorage.USERS_CACHE_NAME)).thenReturn((ExoCache) usersCache); // NOSONAR
+    request.setParameter(LoginUtils.COOKIE_NAME, "true");
+    long[] revokedAt = new long[1];
+    doAnswer(invocation -> {
+      Thread.sleep(5);
+      // The sessions of the user end while its login runs, and, the token
+      // being created once the login returns, after the revocation
+      revokedAt[0] = System.currentTimeMillis();
+      usersCache.put("john", new SessionRevocation(revokedAt[0], null));
+      Thread.sleep(5);
+      request.setRemoteUser("john");
+      return null;
+    }).when(servletContainer).login(any(HttpServletRequest.class), any(HttpServletResponse.class), any(Credentials.class));
+
+    loginHandler.execute(context);
+
+    String token = response.getCookie(LoginUtils.COOKIE_NAME).getValue();
+    Long issueTime = realTokenService.getIssueTime(token);
+    assertEquals(SignInTimeUtils.getSignInTime(session, "john"), issueTime);
+    assertTrue(issueTime < revokedAt[0]);
+    assertTrue(UserSessionGuard.isSignInRevoked("john", issueTime, cacheService));
   }
 
   @Test
@@ -250,6 +297,33 @@ public class LoginHandlerSignInTimeTest {
 
     assertNull(SignInTimeUtils.getSignInTime(session, "john"));
     assertEquals("kept", session.getAttribute(ANONYMOUS_ATTRIBUTE));
+  }
+
+  /**
+   * A token service on a store that keeps the tokens in memory, with the
+   * validity of the tokens of the platform's tests
+   */
+  private CookieTokenService realCookieTokenService() throws Exception {
+    Map<String, TokenData> tokens = new HashMap<>();
+    PortalTokenStorage tokenStore = mock(PortalTokenStorage.class);
+    doAnswer(invocation -> {
+      TokenData data = invocation.getArgument(0);
+      tokens.put(data.getTokenId(), data);
+      return null;
+    }).when(tokenStore).createToken(any(TokenData.class));
+    when(tokenStore.getToken(anyString())).thenAnswer(invocation -> tokens.get(invocation.<String> getArgument(0)));
+    InitParams initParams = new InitParams();
+    ValuesParam configuration = new ValuesParam();
+    configuration.setName("service.configuration");
+    configuration.getValues().add("cookie-token");
+    configuration.getValues().add("2");
+    configuration.getValues().add("SECOND");
+    initParams.addParameter(configuration);
+    ObjectParameter hashService = new ObjectParameter();
+    hashService.setName(CookieTokenService.HASH_SERVICE_INIT_PARAM);
+    hashService.setObject(new NoSaltedHashService());
+    initParams.addParameter(hashService);
+    return new CookieTokenService(initParams, tokenStore);
   }
 
   private CacheService revokedAt(String username, long changedAt) {

@@ -657,12 +657,32 @@ public class UserAccountServiceImpl implements UserAccountService {
   }
 
   /**
-   * @return true when the modifier edits their own account, named by its login
-   *         as sent or as stored
+   * The modifier is the current identity's user id, which is the login as
+   * typed when logins are case sensitive (exo.auth.case.insensitive): it is
+   * resolved to the login its account stores before it is compared with the
+   * stored login of the edited account.
+   *
+   * @param modifier the user id of the current identity
+   * @param username the login of the edited account, as sent
+   * @param user the edited account, as stored
+   * @return true when the modifier edits their own account. A modifier whose
+   *         account cannot be read is not taken for its owner: none of the
+   *         account's sessions is kept.
    */
-  private static boolean isOwnAccount(String modifier, String username, User user) {
-    return StringUtils.isNotBlank(modifier)
-           && (StringUtils.equals(modifier, username) || StringUtils.equals(modifier, user.getUserName()));
+  private boolean isOwnAccount(String modifier, String username, User user) {
+    if (StringUtils.isBlank(modifier)) {
+      return false;
+    }
+    if (StringUtils.equals(modifier, username) || StringUtils.equals(modifier, user.getUserName())) {
+      return true;
+    }
+    try {
+      User modifierAccount = findUser(modifier);
+      return modifierAccount != null && StringUtils.equals(modifierAccount.getUserName(), user.getUserName());
+    } catch (Exception e) {
+      LOG.warn("The account of the modifier {} could not be read, no session of {} is kept", modifier, user.getUserName(), e);
+      return false;
+    }
   }
 
   private void deleteTokens(String username, String tokenType, String description) {

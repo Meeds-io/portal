@@ -232,17 +232,18 @@ public class UserSessionGuardRevocationTest {
   }
 
   /**
-   * A session signed in at the time of the change is not one signed in before
+   * A session signed in at the time of the change is refused: only a session
+   * signed in after it is served
    */
   @Test
-  public void testASessionSignedInAtTheChangeIsServed() throws Exception {
+  public void testASessionSignedInAtTheChangeIsRefused() throws Exception {
     revoke(null);
     onWebApp(session, CHANGED_AT);
 
-    assertFalse(check(new ConversationState(new Identity("john"))));
+    assertTrue(check(new ConversationState(new Identity("john"))));
 
-    verify(servletContainer, never()).visit(any(ServletContainerVisitor.class));
-    assertServed(session);
+    assertEnded();
+    verify(response).sendRedirect("/portal/");
   }
 
   /**
@@ -299,6 +300,22 @@ public class UserSessionGuardRevocationTest {
 
     assertTrue(check(new ConversationState(new Identity("john"))));
 
+    assertNoTimeRecorded(session);
+  }
+
+  /**
+   * ... and so is a time found on another webapp's session at the time of the
+   * change
+   */
+  @Test
+  public void testASignInTimeAtTheChangeOnAnotherWebappSessionIsRefusedAndNotRecorded() throws Exception {
+    revoke(null);
+    onWebApp(session, null);
+    onWebApp(mock(HttpSession.class), CHANGED_AT);
+
+    assertTrue(check(new ConversationState(new Identity("john"))));
+
+    assertEnded();
     assertNoTimeRecorded(session);
   }
 
@@ -453,21 +470,38 @@ public class UserSessionGuardRevocationTest {
 
   /**
    * A session of another webapp, new, signed in from a single sign-on
-   * remembered as signed in at or after the change, is served and records the
+   * remembered as signed in after the change, is served and records the
    * remembered time
    */
   @Test
   public void testANewSessionOfARememberedSingleSignOnSignedInAfterTheChangeIsServed() throws Exception {
     revoke(null);
     singleSignOn();
-    remember("john", CHANGED_AT);
+    remember("john", CHANGED_AT + 1);
     when(session.isNew()).thenReturn(true);
     onWebApp(session, null);
 
     assertFalse(check(new ConversationState(new Identity("john"))));
 
     assertServed(session);
-    verify(session).setAttribute(SignInTimeUtils.SIGN_IN_TIME_ATTRIBUTE, new SignInTime("john", CHANGED_AT));
+    verify(session).setAttribute(SignInTimeUtils.SIGN_IN_TIME_ATTRIBUTE, new SignInTime("john", CHANGED_AT + 1));
+  }
+
+  /**
+   * ... and refused when the single sign-on is remembered as signed in at the
+   * time of the change
+   */
+  @Test
+  public void testASessionOfARememberedSingleSignOnSignedInAtTheChangeIsRefused() throws Exception {
+    revoke(null);
+    singleSignOn();
+    remember("john", CHANGED_AT);
+    when(session.isNew()).thenReturn(true);
+    onWebApp(session, null);
+
+    assertTrue(check(new ConversationState(new Identity("john"))));
+
+    assertEnded();
   }
 
   /**
@@ -542,6 +576,44 @@ public class UserSessionGuardRevocationTest {
 
     assertTimeRecorded(session, before);
     assertServed(session);
+  }
+
+  /**
+   * ... and refused when the clock is not past the change: the guard reads the
+   * clock itself, with no seam to fix it, so a revocation is held at the
+   * clock's current millisecond and the request retried until the sign-in is
+   * dated in that very millisecond. Each attempt is refused when its time is
+   * at or before the change, served when after it
+   */
+  @Test
+  public void testASignInTheContainerMakesInTheMillisecondOfTheChangeIsRefused() throws Exception {
+    boolean atTheChange = false;
+    for (int attempt = 0; attempt < 100_000 && !atTheChange; attempt++) {
+      clearInvocations(session);
+      long changedAt = System.currentTimeMillis();
+      usersCache.put("john", new SessionRevocation(changedAt, null));
+
+      boolean revoked = UserSessionGuard.isSignInRevoked(request, "john", cacheService);
+
+      long signInTime = assertTimeRecorded(session, changedAt);
+      assertEquals(signInTime <= changedAt, revoked);
+      atTheChange = signInTime == changedAt;
+    }
+    assertTrue("The guard never read the clock in the millisecond of the change", atTheChange);
+  }
+
+  /**
+   * ... and so is one made before a change another node dated with its clock,
+   * which is ahead of this node's
+   */
+  @Test
+  public void testASignInTheContainerMakesBeforeTheChangeOfANodeAheadIsRefused() throws Exception {
+    usersCache.put("john", new SessionRevocation(System.currentTimeMillis() + 60_000L, null));
+    onWebApp(session, null);
+
+    assertTrue(check(new ConversationState(new Identity("john"))));
+
+    assertEnded();
   }
 
   /**
@@ -1083,16 +1155,16 @@ public class UserSessionGuardRevocationTest {
   }
 
   /**
-   * A sign-in made at a known time, which no session records yet, is before a
-   * held revocation when it is earlier than it, and not when it is at its time
-   * or later
+   * A sign-in made at a known time, which no session records yet, counts as
+   * made before a held revocation when it is earlier than it or at its time,
+   * and not when it is later
    */
   @Test
-  public void testASignInAtAKnownTimeIsRevokedWhenBeforeTheHeldRevocation() throws Exception {
+  public void testASignInAtAKnownTimeIsRevokedWhenAtOrBeforeTheHeldRevocation() throws Exception {
     revoke(null);
 
     assertTrue(UserSessionGuard.isSignInRevoked("john", CHANGED_AT - 1, cacheService));
-    assertFalse(UserSessionGuard.isSignInRevoked("john", CHANGED_AT, cacheService));
+    assertTrue(UserSessionGuard.isSignInRevoked("john", CHANGED_AT, cacheService));
     assertFalse(UserSessionGuard.isSignInRevoked("john", CHANGED_AT + 1, cacheService));
   }
 

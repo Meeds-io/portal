@@ -438,8 +438,7 @@ class PortalRememberMeFilterTest {
   }
 
   /**
-   * A token issued after the revocation signs its user in, and so does one
-   * issued at the very time of it
+   * A token issued after the revocation signs its user in
    */
   @Test
   void aTokenIssuedAfterARevocationSignsItsUserIn() throws Exception {
@@ -454,16 +453,20 @@ class PortalRememberMeFilterTest {
     verify(chain).doFilter(request, response);
   }
 
+  /**
+   * ... and one issued at the very time of it signs nobody in: its cookie is
+   * cleared
+   */
   @Test
-  void aTokenIssuedAtTheTimeOfARevocationSignsItsUserIn() throws Exception {
+  void aTokenIssuedAtTheTimeOfARevocationSignsItsUserInNoMore() throws Exception {
     holdRevocation(USERNAME, 10_000L);
     when(cookieTokenService.getIssueTime(TOKEN)).thenReturn(10_000L);
-    when(authenticationProvider.authenticate(any())).thenReturn(authenticatedUser());
 
     filter.doFilter(request, response, chain);
 
-    assertSignedIn(10_000L);
-    verify(response, never()).addCookie(any());
+    assertNotSignedIn();
+    assertRememberMeCookieDeleted();
+    verify(chain).doFilter(request, response);
   }
 
   /**
@@ -500,7 +503,8 @@ class PortalRememberMeFilterTest {
   /**
    * A session a token opened keeps the token's issue time, which is what the
    * guard of the identity filter reads at the session's next requests: a
-   * revocation made after the sign-in ends it, one made before does not
+   * revocation made at the time of the sign-in or after it ends it, one made
+   * before does not
    */
   @Test
   void aSessionOpenedByATokenIsEndedByARevocationMadeAfterItsSignIn() throws Exception {
@@ -517,8 +521,10 @@ class PortalRememberMeFilterTest {
     httpRequest.setRemoteUser(USERNAME);
     try (MockedStatic<ServletContainerFactory> servletContainerFactory = mockStatic(ServletContainerFactory.class)) {
       servletContainerFactory.when(ServletContainerFactory::getServletContainer).thenReturn(mock(ServletContainer.class));
-      holdRevocation(USERNAME, 10_000L);
+      holdRevocation(USERNAME, 9_999L);
       assertFalse(UserSessionGuard.isSignInRevoked(httpRequest, USERNAME, cacheService));
+      holdRevocation(USERNAME, 10_000L);
+      assertTrue(UserSessionGuard.isSignInRevoked(httpRequest, USERNAME, cacheService));
       holdRevocation(USERNAME, 10_001L);
       assertTrue(UserSessionGuard.isSignInRevoked(httpRequest, USERNAME, cacheService));
     }
