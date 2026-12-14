@@ -24,9 +24,11 @@ import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.ResourceBundle;
 
@@ -46,11 +48,14 @@ import org.exoplatform.container.ExoContainerContext;
 import org.exoplatform.portal.application.PortalRequestContext;
 import org.exoplatform.portal.config.UserPortalConfig;
 import org.exoplatform.portal.config.UserPortalConfigService;
+import org.exoplatform.portal.localization.LocaleContextInfoUtils;
 import org.exoplatform.portal.mop.SiteType;
 import org.exoplatform.portal.mop.page.PageContext;
 import org.exoplatform.portal.mop.page.PageState;
 import org.exoplatform.portal.mop.user.UserNode;
 import org.exoplatform.portal.webui.portal.UIPortal;
+import org.exoplatform.services.resources.LocaleContextInfo;
+import org.exoplatform.services.resources.LocalePolicy;
 import org.exoplatform.web.application.Application;
 
 import junit.framework.TestCase;
@@ -135,6 +140,66 @@ public class PortalRequestContextTest extends TestCase {
       assertSame(frenchModel, prc.getUserPortalConfig());
       verify(configService, never()).getUserPortalConfig("site", "john");
     }
+  }
+
+  /**
+   * The language of a request is decided once, from what the request and the
+   * site it asks for say, whoever asks for it afterwards
+   */
+  @Test
+  public void testLanguageOfTheRequestIsDecidedOnce() {
+    PortalRequestContext prc = mock(PortalRequestContext.class);
+    HttpServletRequest request = mock(HttpServletRequest.class);
+    when(prc.getRequest()).thenReturn(request);
+    when(prc.getLocaleContextInfo()).thenCallRealMethod();
+    when(prc.resolveLocale(any())).thenCallRealMethod();
+    LocaleContextInfo localeContext = new LocaleContextInfo();
+    LocalePolicy localePolicy = mock(LocalePolicy.class);
+    when(localePolicy.determineLocale(localeContext)).thenReturn(Locale.FRENCH, Locale.GERMAN);
+    try (MockedStatic<LocaleContextInfoUtils> utils = mockStatic(LocaleContextInfoUtils.class)) {
+      utils.when(() -> LocaleContextInfoUtils.buildLocaleContextInfo(request)).thenReturn(localeContext);
+
+      assertNull("No language without a policy to decide it", prc.resolveLocale(null));
+      assertEquals(Locale.FRENCH, prc.resolveLocale(localePolicy));
+      assertEquals(Locale.FRENCH, prc.resolveLocale(localePolicy));
+      assertSame(localeContext, prc.getLocaleContextInfo());
+
+      verify(localePolicy, times(1)).determineLocale(localeContext);
+      utils.verify(() -> LocaleContextInfoUtils.buildLocaleContextInfo(request), times(1));
+      utils.verify(() -> LocaleContextInfoUtils.setSiteLocales(localeContext, null, request), times(1));
+    }
+  }
+
+  /**
+   * A request that resolves no site has no language address, default language
+   * nor choice cookie to publish. A site without its own languages still has a
+   * cookie name, and its own language as its default when it has one: that
+   * case needs a site, which this fixture does not build.
+   */
+  @Test
+  public void testRequestWithoutASitePublishesNoLanguageAddressNorDefaultNorChoiceCookie() {
+    PortalRequestContext prc = mock(PortalRequestContext.class);
+    when(prc.getLocaleContextInfo()).thenReturn(new LocaleContextInfo());
+    when(prc.getSiteLanguageURLs()).thenCallRealMethod();
+    when(prc.getSiteDefaultLanguage()).thenCallRealMethod();
+    when(prc.getSiteLocaleCookieName()).thenCallRealMethod();
+
+    assertTrue(prc.getSiteLanguageURLs().isEmpty());
+    assertNull(prc.getSiteDefaultLanguage());
+    assertNull(prc.getSiteLocaleCookieName());
+  }
+
+  @Test
+  public void testSiteWithLanguagesPublishesTheDefaultAVisitorIsServed() {
+    PortalRequestContext prc = mock(PortalRequestContext.class);
+    Locale brazilian = new Locale("pt", "BR");
+    LocaleContextInfo localeContext = new LocaleContextInfo();
+    localeContext.setSiteLocales(List.of(Locale.FRENCH, brazilian));
+    localeContext.setPortalLocale(brazilian);
+    when(prc.getLocaleContextInfo()).thenReturn(localeContext);
+    when(prc.getSiteDefaultLanguage()).thenCallRealMethod();
+
+    assertEquals("pt-BR", prc.getSiteDefaultLanguage());
   }
 
 }

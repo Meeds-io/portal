@@ -34,6 +34,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.MockedStatic;
+import org.mockito.invocation.InvocationOnMock;
 
 import org.exoplatform.portal.config.model.PortalConfig;
 import org.exoplatform.services.resources.LocaleContextInfo;
@@ -53,7 +54,7 @@ public class LocaleContextInfoUtilsTest {
 
   @Before
   public void setup() {
-    utils = mockStatic(LocaleContextInfoUtils.class, invocation -> invocation.callRealMethod());
+    utils = mockStatic(LocaleContextInfoUtils.class, InvocationOnMock::callRealMethod);
     utils.when(LocaleContextInfoUtils::getSupportedLocales)
          .thenReturn(Set.of(Locale.ENGLISH, Locale.FRENCH, Locale.GERMAN, PT_BR));
     site = mock(PortalConfig.class);
@@ -115,6 +116,7 @@ public class LocaleContextInfoUtilsTest {
     context = new LocaleContextInfo();
     LocaleContextInfoUtils.setSiteLocales(context, site, request);
     assertEquals(Locale.FRENCH, context.getPortalLocale());
+    assertEquals(Locale.FRENCH, LocaleContextInfoUtils.getSiteDefaultLocale(null, List.of(Locale.FRENCH, Locale.GERMAN)));
   }
 
   @Test

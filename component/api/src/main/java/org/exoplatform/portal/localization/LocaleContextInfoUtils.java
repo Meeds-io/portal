@@ -219,14 +219,14 @@ public class LocaleContextInfoUtils {
   }
 
   /**
-   * @param site a site that offers its own languages
+   * @param site a site, may be null
    * @param siteLocales the languages it offers, not empty
-   * @return the site's own language when it is one of those it offers, else
-   *         the first one it offers
+   * @return the site's own language (none when the site is null) when it is
+   *         one of those it offers, else the first one it offers
    */
   public static Locale getSiteDefaultLocale(PortalConfig site, List<Locale> siteLocales) {
-    Locale siteLocale = StringUtils.isBlank(site.getLocale()) ? null :
-                                                              LocaleContextInfo.getLocale(site.getLocale().replace('-', '_'));
+    String siteLanguage = site == null ? null : site.getLocale();
+    Locale siteLocale = StringUtils.isBlank(siteLanguage) ? null : LocaleContextInfo.getLocale(siteLanguage.replace('-', '_'));
     return siteLocale != null && siteLocales.contains(siteLocale) ? siteLocale : siteLocales.get(0);
   }
 
