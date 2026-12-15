@@ -18,6 +18,8 @@
  */
 package org.exoplatform.web.login.recovery;
 
+import org.exoplatform.account.setup.web.AccountSetupService;
+import org.exoplatform.container.PortalContainer;
 import org.exoplatform.container.xml.InitParams;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
@@ -65,14 +67,43 @@ public class DefaultChangePasswordConnector extends ChangePasswordConnector {
   
   private void changeInternalPassword(User user, String password) throws Exception {
     long startTime = System.currentTimeMillis();
+    boolean isRoot = AccountSetupService.ROOT_USER_NAME.equals(user.getUserName());
+    AccountSetupService accountSetupService = isRoot ? getAccountSetupService() : null;
+    if (accountSetupService != null && accountSetupService.isRootPasswordChangeRequired()
+        && accountSetupService.isRootPassword(password)) {
+      // The generated password typed again would end the requirement
+      throw new IllegalArgumentException("The new password must differ from the current one");
+    }
     user.setPassword(password);
     organizationService.getUserHandler().saveUser(user, true);
     cookieTokenService.deleteTokensByUsernameAndType(user.getUserName(), "");
     // a pending onboarding link would set the password again
     cookieTokenService.deleteTokensByUsernameAndType(user.getUserName(), CookieTokenService.ONBOARD_TOKEN);
+    if (isRoot) {
+      // The password is changed whichever the way (recovery, REST, account
+      // service): a failure here must not report it as failed
+      try {
+        // Links sent to root by the forced change would reset it again
+        cookieTokenService.deleteTokensByUsernameAndType(user.getUserName(), CookieTokenService.FORGOT_PASSWORD_TOKEN);
+      } catch (Exception e) {
+        log.warn("Can not delete the reset links of root", e);
+      }
+      try {
+        if (accountSetupService != null) {
+          accountSetupService.rootPasswordChanged(password);
+        }
+      } catch (Exception e) {
+        log.warn("Can not clear the root password change requirement", e);
+      }
+    }
     long totalTime = System.currentTimeMillis() - startTime;
 
     log.info("service={} operation={} parameters=\"user:{}\" status=ok duration_ms={}",
              LOG_SERVICE_NAME, "changeInternalPassword", user.getUserName(), totalTime);
+  }
+
+  protected AccountSetupService getAccountSetupService() {
+    PortalContainer container = PortalContainer.getInstance();
+    return container == null ? null : container.getComponentInstanceOfType(AccountSetupService.class);
   }
 }
