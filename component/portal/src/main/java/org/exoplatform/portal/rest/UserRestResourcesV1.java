@@ -53,6 +53,7 @@ import org.apache.commons.lang3.StringUtils;
 
 import org.exoplatform.commons.utils.ListAccess;
 import org.exoplatform.container.ExoContainerContext;
+import org.exoplatform.container.component.RequestLifeCycle;
 import org.exoplatform.portal.config.UserACL;
 import org.exoplatform.portal.rest.model.MembershipRestEntity;
 import org.exoplatform.portal.rest.model.UserRestEntity;
@@ -72,6 +73,7 @@ import org.exoplatform.services.security.Identity;
 import org.exoplatform.web.login.recovery.ChangePasswordConnector;
 import org.exoplatform.web.login.recovery.PasswordRecoveryService;
 
+import io.meeds.portal.security.service.SessionRevocationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -80,6 +82,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpSession;
 
 @Path("v1/users")
 @Tag(name = "v1/users", description = "Manage User operations")
@@ -128,6 +131,8 @@ public class UserRestResourcesV1 implements ResourceContainer {
   private PasswordRecoveryService        passwordRecoveryService;
 
   private UserAccountService             userAccountService;
+
+  private SessionRevocationService       sessionRevocationService;
 
   public UserRestResourcesV1(OrganizationService organizationService,
                              UserSearchService userSearchService,
@@ -345,7 +350,10 @@ public class UserRestResourcesV1 implements ResourceContainer {
     account.setLanguage(userEntity.getLanguage());
     account.setEnabled(userEntity.isEnabled());
     try {
-      getUserAccountService().updateUser(account, request == null ? Locale.ENGLISH : request.getLocale(), getCurrentUsername());
+      getUserAccountService().updateUser(account,
+                                         request == null ? Locale.ENGLISH : request.getLocale(),
+                                         getCurrentUsername(),
+                                         request == null ? null : getSessionId(request));
     } catch (IllegalArgumentException e) {
       return Response.status(Response.Status.BAD_REQUEST).entity(e.getMessage()).build();
     } catch (UserAccountUpdateException e) {
@@ -506,6 +514,11 @@ public class UserRestResourcesV1 implements ResourceContainer {
   
       ChangePasswordConnector activeChangePasswordConnector = passwordRecoveryService.getActiveChangePasswordConnector();
       activeChangePasswordConnector.changePassword(user.getUserName(),newPassword);
+      try {
+        RequestLifeCycle.restartTransaction();
+      } finally {
+        revokeSessions(user.getUserName(), getKeptSessionId(request, identity.getUserId(), username, user));
+      }
       return Response.noContent().build();
     } catch (Exception e) {
       return Response.serverError().entity(PASSWORD_UNKNOWN_ERROR_CODE + ":" + e.getMessage()).build();
@@ -705,6 +718,66 @@ public class UserRestResourcesV1 implements ResourceContainer {
       userAccountService = ExoContainerContext.getService(UserAccountService.class);
     }
     return userAccountService;
+  }
+
+  /**
+   * Ends the sessions of an account once its new password is committed. A
+   * change the account makes to its own password keeps the session it was
+   * made from, whether its login is spelled as stored or not; any other change
+   * keeps none. A failure is logged and does not undo the change.
+   */
+  private void revokeSessions(String username, String keptSessionId) {
+    try {
+      getSessionRevocationService().revokeSessions(username, keptSessionId);
+    } catch (Exception e) {
+      LOG.warn("The sessions of user {} could not be ended after the password change", username, e);
+    }
+  }
+
+  private static String getSessionId(HttpServletRequest request) {
+    HttpSession session = request.getSession(false);
+    return session == null ? null : session.getId();
+  }
+
+  /**
+   * The session an account keeps when its password changes: the one the
+   * change was made from, when the current user is the changed account itself.
+   * A user id equal to the login the change was requested for, or to the
+   * stored login of the changed account, needs no read. Any other is resolved
+   * to the login its account stores, which is compared with the stored login
+   * of the changed account. A current user whose account cannot be read is not
+   * taken for the changed account: no session is kept.
+   *
+   * @param request the request the change was made from
+   * @param currentUserId the user id of the current identity
+   * @param username the login the change was requested for, as sent
+   * @param changedUser the account whose password changed, as stored
+   * @return the id of the session to keep, null when none is kept
+   */
+  private String getKeptSessionId(HttpServletRequest request, String currentUserId, String username, User changedUser) {
+    if (StringUtils.equals(currentUserId, username) || StringUtils.equals(currentUserId, changedUser.getUserName())) {
+      return getSessionId(request);
+    }
+    try {
+      User currentUser = organizationService.getUserHandler().findUserByName(currentUserId, UserStatus.ANY);
+      if (currentUser != null && StringUtils.equals(currentUser.getUserName(), changedUser.getUserName())) {
+        return getSessionId(request);
+      }
+    } catch (Exception e) {
+      LOG.warn("The account of user {} could not be read, no session of user {} is kept", currentUserId, changedUser.getUserName(), e);
+    }
+    return null;
+  }
+
+  /**
+   * The service is implemented in the web security module, as the account
+   * service is: it is resolved by type at call time, once
+   */
+  private SessionRevocationService getSessionRevocationService() {
+    if (sessionRevocationService == null) {
+      sessionRevocationService = ExoContainerContext.getService(SessionRevocationService.class);
+    }
+    return sessionRevocationService;
   }
 
   /**
