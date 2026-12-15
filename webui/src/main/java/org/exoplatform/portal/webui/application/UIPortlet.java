@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 import javax.portlet.MimeResponse;
@@ -148,6 +149,12 @@ public class UIPortlet extends UIApplication {
   public static final String                 DEFAULT_THEME         = "Default:DefaultTheme::Vista:VistaTheme::Mac:MacTheme";
 
   public static final String                 JAVASCRIPT_DEPENDENCY = "org.gatein.javascript.dependency";
+
+  /**
+   * Missing portlets already logged at WARN level, identified by application,
+   * site and page, so that the WARN isn't repeated at each page rendering
+   */
+  private static final Set<String>          LOGGED_MISSING_PORTLETS = ConcurrentHashMap.newKeySet();
 
   private static final AbstractPortalContext PORTAL_CONTEXT        = new AbstractPortalContext(Collections.singletonMap(
                                                                                                                         "javax.portlet.markup.head.element.support",
@@ -579,26 +586,17 @@ public class UIPortlet extends UIApplication {
           } catch (NoSuchPortletException e) {
             this.producedOfferedPortlet = null;
             SiteKey siteKey = null;
+            String pageReference = null;
             String requestURI = null;
             PortalRequestContext portalRequestContext = PortalRequestContext.getCurrentInstance();
             if (portalRequestContext != null) {
               siteKey = portalRequestContext.getSiteKey();
               if (portalRequestContext.getPage() != null) {
                 requestURI = portalRequestContext.getRequestURI();
+                pageReference = Objects.toString(portalRequestContext.getPage().getPageKey(), null);
               }
             }
-            if (PropertyManager.isDevelopping() || LOG.isDebugEnabled()) {
-              LOG.warn("Portlet '{}' wasn't found in page '{}' of site '{}'. Continue rendering the page",
-                       applicationId,
-                       StringUtils.defaultIfBlank(requestURI, "/"),
-                       Objects.toString(siteKey, ""),
-                       e);
-            } else {
-              LOG.warn("Portlet '{}' wasn't found in page '{}' of site '{}'. Continue rendering the page",
-                       applicationId,
-                       StringUtils.defaultIfBlank(requestURI, "/"),
-                       Objects.toString(siteKey, ""));
-            }
+            logMissingPortlet(applicationId, siteKey, pageReference, requestURI, e);
           } catch (Exception e) {
             // Whenever couldn't invoke the portlet object, set the request
             // portlet to null for the error tobe
@@ -624,6 +622,41 @@ public class UIPortlet extends UIApplication {
       this.applicationId = null;
     }
     this.state = state;
+  }
+
+  /**
+   * Logs a portlet referenced by a page while not deployed: at WARN level the
+   * first time it is met in a given page of a given site, then at DEBUG level
+   * only.
+   *
+   * @return true when logged at WARN level
+   */
+  static boolean logMissingPortlet(String applicationId,
+                                   SiteKey siteKey,
+                                   String pageReference,
+                                   String requestURI,
+                                   NoSuchPortletException e) {
+    String page = StringUtils.defaultIfBlank(requestURI, "/");
+    String site = Objects.toString(siteKey, "");
+    String key = applicationId + "|" + site + "|" + StringUtils.defaultIfBlank(pageReference, "/");
+    if (LOGGED_MISSING_PORTLETS.add(key)) {
+      if (PropertyManager.isDevelopping() || LOG.isDebugEnabled()) {
+        LOG.warn("Portlet '{}' wasn't found in page '{}' of site '{}'. Continue rendering the page",
+                 applicationId,
+                 page,
+                 site,
+                 e);
+      } else {
+        LOG.warn("Portlet '{}' wasn't found in page '{}' of site '{}'. Continue rendering the page",
+                 applicationId,
+                 page,
+                 site);
+      }
+      return true;
+    } else {
+      LOG.debug("Portlet '{}' wasn't found in page '{}' of site '{}'. Continue rendering the page", applicationId, page, site);
+      return false;
+    }
   }
 
   /**
