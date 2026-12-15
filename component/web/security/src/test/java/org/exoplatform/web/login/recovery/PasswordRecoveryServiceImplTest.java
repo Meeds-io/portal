@@ -25,14 +25,18 @@ import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.Enumeration;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.ResourceBundle;
@@ -49,6 +53,8 @@ import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
 
 import org.exoplatform.commons.utils.MailUtils;
+import org.exoplatform.container.ExoContainerContext;
+import org.exoplatform.container.component.RequestLifeCycle;
 import org.exoplatform.container.xml.InitParams;
 import org.exoplatform.container.xml.ValueParam;
 import org.exoplatform.portal.branding.BrandingService;
@@ -65,6 +71,8 @@ import org.exoplatform.web.security.PortalToken;
 import org.exoplatform.web.security.security.CookieTokenService;
 import org.exoplatform.web.security.security.OnboardingTokenService;
 import org.exoplatform.web.security.security.RemindPasswordTokenService;
+
+import io.meeds.portal.security.service.SessionRevocationService;
 
 @RunWith(MockitoJUnitRunner.class)
 public class PasswordRecoveryServiceImplTest {
@@ -480,6 +488,109 @@ public class PasswordRecoveryServiceImplTest {
     lenient().when(userHandler.findUserByName("jdoe", UserStatus.ANY)).thenReturn(user);
 
     assertEquals("jdoe", passwordRecoveryService.verifyToken("tok.en", CookieTokenService.FORGOT_PASSWORD_TOKEN));
+  }
+
+  /**
+   * A password set from a reset link or an onboarding link ends every
+   * session of the account: the link is followed outside any session of it
+   */
+  @Test
+  public void testAPasswordSetFromALinkEndsEverySessionOfTheAccount() throws Exception {
+    ChangePasswordConnector connector = connector();
+    SessionRevocationService sessionRevocationService = mock(SessionRevocationService.class);
+    when(organizationService.getUserHandler()).thenReturn(mock(UserHandler.class));
+    try (MockedStatic<ExoContainerContext> container = Mockito.mockStatic(ExoContainerContext.class)) {
+      container.when(() -> ExoContainerContext.getService(SessionRevocationService.class)).thenReturn(sessionRevocationService);
+
+      assertTrue(passwordRecoveryService.changePass("tok.en", CookieTokenService.FORGOT_PASSWORD_TOKEN, "jdoe", "LongEnough1"));
+      assertTrue(passwordRecoveryService.changePass("tok.en", CookieTokenService.ONBOARD_TOKEN, "jdoe", "LongEnough2"));
+    }
+
+    verify(connector).changePassword("jdoe", "LongEnough1");
+    verify(connector).changePassword("jdoe", "LongEnough2");
+    verify(sessionRevocationService, org.mockito.Mockito.times(2)).revokeSessions("jdoe", null);
+  }
+
+  /**
+   * A revocation that fails is logged: the password stays changed and the
+   * change is reported as done
+   */
+  @Test
+  public void testAPasswordSetFromALinkIsDoneWhenTheRevocationFails() throws Exception {
+    ChangePasswordConnector connector = connector();
+    SessionRevocationService sessionRevocationService = mock(SessionRevocationService.class);
+    doThrow(new IllegalStateException("cache down")).when(sessionRevocationService).revokeSessions("jdoe", null);
+    when(organizationService.getUserHandler()).thenReturn(mock(UserHandler.class));
+    try (MockedStatic<ExoContainerContext> container = Mockito.mockStatic(ExoContainerContext.class)) {
+      container.when(() -> ExoContainerContext.getService(SessionRevocationService.class)).thenReturn(sessionRevocationService);
+
+      assertTrue(passwordRecoveryService.changePass("tok.en", CookieTokenService.FORGOT_PASSWORD_TOKEN, "jdoe", "LongEnough1"));
+    }
+
+    verify(connector).changePassword("jdoe", "LongEnough1");
+    verify(sessionRevocationService).revokeSessions("jdoe", null);
+  }
+
+  /**
+   * The sessions end once the password set from a link is committed, so that
+   * the revocation follows every sign-in the former password allowed
+   */
+  @Test
+  public void testAPasswordSetFromALinkIsCommittedBeforeTheSessionsEnd() throws Exception {
+    ChangePasswordConnector connector = connector();
+    SessionRevocationService sessionRevocationService = mock(SessionRevocationService.class);
+    when(organizationService.getUserHandler()).thenReturn(mock(UserHandler.class));
+    List<String> events = new ArrayList<>();
+    doAnswer(invocation -> events.add("write")).when(connector).changePassword("jdoe", "LongEnough1");
+    doAnswer(invocation -> events.add("revoke")).when(sessionRevocationService).revokeSessions("jdoe", null);
+    try (MockedStatic<ExoContainerContext> container = Mockito.mockStatic(ExoContainerContext.class);
+         MockedStatic<RequestLifeCycle> lifeCycle = Mockito.mockStatic(RequestLifeCycle.class)) {
+      container.when(() -> ExoContainerContext.getService(SessionRevocationService.class)).thenReturn(sessionRevocationService);
+      lifeCycle.when(() -> RequestLifeCycle.restartTransaction()).thenAnswer(invocation -> events.add("commit"));
+
+      assertTrue(passwordRecoveryService.changePass("tok.en", CookieTokenService.FORGOT_PASSWORD_TOKEN, "jdoe", "LongEnough1"));
+    }
+
+    assertEquals(List.of("write", "commit", "revoke"), events);
+  }
+
+  /**
+   * A commit that fails still ends the sessions: the password may be stored
+   */
+  @Test
+  public void testAPasswordSetFromALinkEndsTheSessionsWhenTheCommitFails() throws Exception {
+    connector();
+    SessionRevocationService sessionRevocationService = mock(SessionRevocationService.class);
+    try (MockedStatic<ExoContainerContext> container = Mockito.mockStatic(ExoContainerContext.class);
+         MockedStatic<RequestLifeCycle> lifeCycle = Mockito.mockStatic(RequestLifeCycle.class)) {
+      container.when(() -> ExoContainerContext.getService(SessionRevocationService.class)).thenReturn(sessionRevocationService);
+      lifeCycle.when(() -> RequestLifeCycle.restartTransaction()).thenThrow(new IllegalStateException("restart failed"));
+
+      assertFalse(passwordRecoveryService.changePass("tok.en", CookieTokenService.FORGOT_PASSWORD_TOKEN, "jdoe", "LongEnough1"));
+    }
+
+    verify(sessionRevocationService).revokeSessions("jdoe", null);
+  }
+
+  /**
+   * A password the connector refuses ends no session
+   */
+  @Test
+  public void testAPasswordTheConnectorRefusesEndsNoSession() throws Exception {
+    ChangePasswordConnector connector = connector();
+    doThrow(new IllegalStateException("refused")).when(connector).changePassword("jdoe", "LongEnough1");
+    try (MockedStatic<ExoContainerContext> container = Mockito.mockStatic(ExoContainerContext.class)) {
+      assertFalse(passwordRecoveryService.changePass("tok.en", CookieTokenService.FORGOT_PASSWORD_TOKEN, "jdoe", "LongEnough1"));
+
+      container.verify(() -> ExoContainerContext.getService(SessionRevocationService.class), never());
+    }
+  }
+
+  private ChangePasswordConnector connector() {
+    ChangePasswordConnector connector = mock(ChangePasswordConnector.class);
+    when(connector.getName()).thenReturn("DefaultChangePasswordConnector");
+    passwordRecoveryService.addConnector(connector);
+    return connector;
   }
 
   private static User user() {
