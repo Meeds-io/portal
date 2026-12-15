@@ -25,6 +25,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.exoplatform.container.ExoContainer;
 import org.exoplatform.container.ExoContainerContext;
 import org.exoplatform.container.web.AbstractFilter;
+import org.exoplatform.services.cache.CacheService;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 import org.exoplatform.services.organization.OrganizationService;
@@ -63,6 +64,8 @@ public class PortalIdentityFilter extends AbstractFilter {
 
   private static OrganizationService  organizationService;
 
+  private static CacheService         cacheService;
+
   public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain) throws IOException,
                                                                                             ServletException {
 
@@ -72,8 +75,9 @@ public class PortalIdentityFilter extends AbstractFilter {
     ExoContainerContext.setCurrentContainer(container);
     ConversationState currentState = ConversationState.getCurrent();
     try {
+      ConversationState state = currentState;
       if (currentState == null) {
-        ConversationState state = getCurrentState(container, httpRequest);
+        state = getCurrentState(container, httpRequest);
         ConversationState.setCurrent(state);
         if (UserSessionGuard.endSessionOfAGoneUser(httpRequest,
                                                    (HttpServletResponse) response,
@@ -82,6 +86,13 @@ public class PortalIdentityFilter extends AbstractFilter {
                                                    getConversationRegistry(container))) {
           return;
         }
+      }
+      if (UserSessionGuard.endRevokedSession(httpRequest,
+                                             (HttpServletResponse) response,
+                                             state,
+                                             getConversationRegistry(container),
+                                             getCacheService(container))) {
+        return;
       }
       chain.doFilter(request, response);
     } finally {
@@ -145,6 +156,13 @@ public class PortalIdentityFilter extends AbstractFilter {
       organizationService = container.getComponentInstanceOfType(OrganizationService.class);
     }
     return organizationService;
+  }
+
+  private static CacheService getCacheService(ExoContainer container) {
+    if (cacheService == null) {
+      cacheService = container.getComponentInstanceOfType(CacheService.class);
+    }
+    return cacheService;
   }
 
   private static IdentityRegistry getIdentityRegistry(ExoContainer container) {

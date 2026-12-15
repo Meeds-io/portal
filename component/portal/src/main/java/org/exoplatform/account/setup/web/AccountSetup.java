@@ -35,6 +35,8 @@ import org.exoplatform.container.PortalContainer;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 
+import io.meeds.portal.security.util.SignInTimeUtils;
+
 public class AccountSetup extends HttpServlet {
 
   private static final Log    LOG                   = ExoLogger.getLogger(AccountSetup.class);
@@ -115,7 +117,9 @@ public class AccountSetup extends HttpServlet {
         };
         Credentials credentials = new Credentials(userNameAccount, userPasswordAccount);
         try {
+          long signInTime = System.currentTimeMillis();
           ServletContainerFactory.getServletContainer().login(wrappedRequest, response, credentials);
+          SignInTimeUtils.recordSignIn(wrappedRequest, userNameAccount, signInTime);
         } catch (ServletException | IOException | AuthenticationException | IllegalStateException e) {
           LOG.warn("The account setup ran but the automatic sign-in failed: {}", e.getMessage());
           LOG.debug("Account setup sign-in failure", e);

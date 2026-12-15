@@ -68,6 +68,7 @@ import org.exoplatform.web.security.sso.SSOHelper;
 
 import io.meeds.portal.security.constant.UserRegistrationType;
 import io.meeds.portal.security.service.SecuritySettingService;
+import io.meeds.portal.security.util.SignInTimeUtils;
 import io.meeds.spring.web.localization.HttpRequestLocaleWrapper;
 
 public class LoginHandler extends JspBasedWebHandler {
@@ -224,14 +225,21 @@ public class LoginHandler extends JspBasedWebHandler {
           username = realUsername;
         }
 
+        // The sign-in is recorded, and its remember-me token issued, under the
+        // login as the account stores it, which the name as typed is not when
+        // its case differs
+        String storedUsername = realUsername == null ? username : realUsername;
         Credentials credentials = new Credentials(username, password);
         // This will login or send an AuthenticationException
         try {
+          long signInTime = System.currentTimeMillis();
           ServletContainerFactory.getServletContainer().login(request, response, credentials);
+          SignInTimeUtils.recordSignIn(request, storedUsername, signInTime);
           LOG.debug("User {} authenticated successfuly.", username);
 
-          // Handle remember me
-          addRememberMeCookie(request, response, username);
+          // Handle remember me: the token is issued at the time the sign-in
+          // started, as its session records it
+          addRememberMeCookie(request, response, storedUsername, signInTime);
         } catch (Exception e) {
           LOG.debug("User {} authentication failed.", username, e);
           status = LoginStatus.FAILED;
@@ -339,12 +347,15 @@ public class LoginHandler extends JspBasedWebHandler {
     return null;
   }
 
-  private void addRememberMeCookie(HttpServletRequest request, HttpServletResponse response, String username) {
+  private void addRememberMeCookie(HttpServletRequest request,
+                                   HttpServletResponse response,
+                                   String username,
+                                   long signInTime) {
     String rememberme = request.getParameter(LoginUtils.COOKIE_NAME);
     if ("true".equals(rememberme) || "on".equals(rememberme)) {
       // Create token for credentials
       CookieTokenService tokenService = AbstractTokenService.getInstance(CookieTokenService.class);
-      String cookieToken = tokenService.createToken(username);
+      String cookieToken = tokenService.createToken(username, signInTime);
       if (LOG.isDebugEnabled()) {
         LOG.debug("Found a remember me request parameter, created a persistent token " + cookieToken + " for it and set it up " +
             "in the next response");
