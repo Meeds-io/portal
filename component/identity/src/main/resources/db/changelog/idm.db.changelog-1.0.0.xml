@@ -475,4 +475,19 @@
     </sql>
   </changeSet>
 
+  <!-- The lookup of an identity by its name compares lower(NAME), which UK_JBID_IO_01 cannot serve: the index on the same expression can -->
+  <changeSet author="idm" id="1.0.0-exo-94752-01" dbms="mysql">
+    <sql>CREATE INDEX IDX_JBID_IO_LOWER_NAME ON jbid_io ((LOWER(NAME)))</sql>
+    <rollback>
+      <dropIndex indexName="IDX_JBID_IO_LOWER_NAME" tableName="jbid_io" />
+    </rollback>
+  </changeSet>
+
+  <changeSet author="idm" id="1.0.0-exo-94752-02" dbms="postgresql">
+    <sql>CREATE INDEX IDX_JBID_IO_LOWER_NAME ON jbid_io (LOWER(NAME))</sql>
+    <rollback>
+      <dropIndex indexName="IDX_JBID_IO_LOWER_NAME" tableName="jbid_io" />
+    </rollback>
+  </changeSet>
+
 </databaseChangeLog>
