@@ -24,6 +24,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Stream;
 
 import org.apache.commons.collections4.CollectionUtils;
@@ -36,6 +37,7 @@ import org.exoplatform.container.xml.ValuesParam;
 import org.exoplatform.portal.config.model.Page;
 import org.exoplatform.portal.config.model.PortalConfig;
 import org.exoplatform.portal.mop.page.PageContext;
+import org.exoplatform.portal.mop.page.PageKey;
 import org.exoplatform.services.cache.CacheService;
 import org.exoplatform.services.cache.future.FutureExoCache;
 import org.exoplatform.services.log.ExoLogger;
@@ -49,6 +51,7 @@ import org.exoplatform.services.security.IdentityConstants;
 import org.exoplatform.services.security.IdentityRegistry;
 
 import io.meeds.portal.plugin.AclPlugin;
+import io.meeds.portal.plugin.PagePermissionPlugin;
 
 import lombok.Data;
 import lombok.Getter;
@@ -94,6 +97,8 @@ public class UserACL {
   private Map<String, AclPlugin>             aclPlugins             = new HashMap<>();
 
   private Map<String, GroupVisibilityPlugin> groupVisibilityPlugins = new HashMap<>();
+
+  private List<PagePermissionPlugin>         pagePermissionPlugins  = new CopyOnWriteArrayList<>();
 
   private Authenticator                      authenticator;
 
@@ -253,10 +258,17 @@ public class UserACL {
    * @return true if have edit permission else false
    */
   public boolean hasEditPermission(Page page, Identity identity) {
-    return page != null && hasEditPermission(identity,
-                                             page.getOwnerType(),
-                                             page.getOwnerId(),
-                                             page.getEditPermission());
+    if (page == null) {
+      return false;
+    }
+    PagePermissionPlugin plugin = getPagePermissionPlugin(page.getOwnerType(), page.getOwnerId());
+    if (plugin != null) {
+      return isAdministrator(identity) || plugin.hasEditPermission(page.getPageKey(), identity);
+    }
+    return hasEditPermission(identity,
+                             page.getOwnerType(),
+                             page.getOwnerId(),
+                             page.getEditPermission());
   }
 
   /**
@@ -268,10 +280,37 @@ public class UserACL {
    * @return true if have edit permission else false
    */
   public boolean hasEditPermission(PageContext pageContext, Identity identity) {
-    return pageContext != null && hasEditPermission(identity,
-                                                    pageContext.getKey().getSite().getTypeName(),
-                                                    pageContext.getKey().getSite().getName(),
-                                                    pageContext.getState().getEditPermission());
+    if (pageContext == null) {
+      return false;
+    }
+    PagePermissionPlugin plugin = getPagePermissionPlugin(pageContext.getKey().getSite().getTypeName(),
+                                                          pageContext.getKey().getSite().getName());
+    if (plugin != null) {
+      return isAdministrator(identity) || plugin.hasEditPermission(pageContext.getKey(), identity);
+    }
+    return hasEditPermission(identity,
+                             pageContext.getKey().getSite().getTypeName(),
+                             pageContext.getKey().getSite().getName(),
+                             pageContext.getState().getEditPermission());
+  }
+
+  /**
+   * Checks whether a designated {@link Identity} may write a designated
+   * {@link Page}: its layout, its windows' preferences, its permissions or its
+   * link. It needs the page's edit permission and, on a site a
+   * {@link PagePermissionPlugin} claims, the plugin's write answer, which
+   * applies to administrators too.
+   *
+   * @param page
+   * @param identity
+   * @return true if the page may be written, else false
+   */
+  public boolean hasWritePermission(Page page, Identity identity) {
+    if (!hasEditPermission(page, identity)) {
+      return false;
+    }
+    PagePermissionPlugin plugin = getPagePermissionPlugin(page.getOwnerType(), page.getOwnerId());
+    return plugin == null || plugin.hasWritePermission(page.getPageKey(), identity);
   }
 
   /**
@@ -299,10 +338,17 @@ public class UserACL {
    * @return true if have access permission else false
    */
   public boolean hasAccessPermission(Page page, Identity identity) {
-    return (page != null && hasAccessPermission(identity,
-                                                page.getOwnerType(),
-                                                page.getOwnerId(),
-                                                page.getAccessPermissions()))
+    if (page == null) {
+      return false;
+    }
+    PagePermissionPlugin plugin = getPagePermissionPlugin(page.getOwnerType(), page.getOwnerId());
+    if (plugin != null) {
+      return isAdministrator(identity) || plugin.hasAccessPermission(page.getPageKey(), identity);
+    }
+    return hasAccessPermission(identity,
+                               page.getOwnerType(),
+                               page.getOwnerId(),
+                               page.getAccessPermissions())
            || hasEditPermission(page, identity);
   }
 
@@ -315,10 +361,18 @@ public class UserACL {
    * @return true if have access permission else false
    */
   public boolean hasAccessPermission(PageContext pageContext, Identity identity) {
-    return (pageContext != null && hasAccessPermission(identity,
-                                                       pageContext.getKey().getSite().getTypeName(),
-                                                       pageContext.getKey().getSite().getName(),
-                                                       pageContext.getState().getAccessPermissions()))
+    if (pageContext == null) {
+      return false;
+    }
+    PagePermissionPlugin plugin = getPagePermissionPlugin(pageContext.getKey().getSite().getTypeName(),
+                                                          pageContext.getKey().getSite().getName());
+    if (plugin != null) {
+      return isAdministrator(identity) || plugin.hasAccessPermission(pageContext.getKey(), identity);
+    }
+    return hasAccessPermission(identity,
+                               pageContext.getKey().getSite().getTypeName(),
+                               pageContext.getKey().getSite().getName(),
+                               pageContext.getState().getAccessPermissions())
            || hasEditPermission(pageContext, identity);
   }
 
@@ -499,6 +553,49 @@ public class UserACL {
     this.aclPlugins.put(aclPlugin.getObjectType(), aclPlugin);
   }
 
+  /**
+   * Registers a plugin answering the page checks of the sites it claims
+   *
+   * @param plugin {@link PagePermissionPlugin}
+   */
+  public void addPagePermissionPlugin(PagePermissionPlugin plugin) {
+    pagePermissionPlugins.add(plugin);
+  }
+
+  /**
+   * @param  siteType a site's type
+   * @param  siteName a site's name
+   * @return          whether a {@link PagePermissionPlugin} answers the page
+   *                  checks of the site, so that its pages' expressions do not
+   *                  say who may view or edit them
+   */
+  public boolean isClaimedSite(String siteType, String siteName) {
+    return getPagePermissionPlugin(siteType, siteName) != null;
+  }
+
+  /**
+   * Checks whether a designated {@link Identity} may write a content recorded
+   * under a page of a site a {@link PagePermissionPlugin} claims: the plugin's
+   * content answer, which applies to administrators too. A site no plugin
+   * claims has no such answer: its contents follow their page's permissions,
+   * which the caller reads once {@link #isClaimedSite(String, String)} told it
+   * so.
+   *
+   * @param  pageKey     the page the content is recorded under
+   * @param  contentType the type the application keys its contents by
+   * @param  contentName the content's name
+   * @param  identity    the identity to check
+   * @return             the claiming plugin's content answer, false when no
+   *                     plugin claims the page's site
+   */
+  public boolean hasContentEditPermission(PageKey pageKey, String contentType, String contentName, Identity identity) {
+    if (pageKey == null) {
+      return false;
+    }
+    PagePermissionPlugin plugin = getPagePermissionPlugin(pageKey.getSite().getTypeName(), pageKey.getSite().getName());
+    return plugin != null && plugin.hasContentEditPermission(pageKey, contentType, contentName, identity);
+  }
+
   public boolean hasAclPlugin(String objectType) {
     return this.aclPlugins.containsKey(objectType);
   }
@@ -552,6 +649,16 @@ public class UserACL {
       }
     }
     return result;
+  }
+
+  private PagePermissionPlugin getPagePermissionPlugin(String siteType, String siteName) {
+    if (pagePermissionPlugins.isEmpty()) {
+      return null;
+    }
+    return pagePermissionPlugins.stream()
+                                .filter(plugin -> plugin.isClaimed(siteType, siteName))
+                                .findFirst()
+                                .orElse(null);
   }
 
   private boolean isSameUser(Identity identity, String ownerId) {
