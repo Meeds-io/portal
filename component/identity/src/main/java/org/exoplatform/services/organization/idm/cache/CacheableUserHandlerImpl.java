@@ -18,9 +18,18 @@
  */
 package org.exoplatform.services.organization.idm.cache;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 import org.apache.commons.lang3.StringUtils;
+import org.picketlink.idm.impl.store.hibernate.PatchedHibernateIdentityStoreImpl;
+import org.picketlink.idm.spi.configuration.metadata.IdentityConfigurationMetaData;
+import org.picketlink.idm.spi.configuration.metadata.IdentityRepositoryConfigurationMetaData;
+import org.picketlink.idm.spi.configuration.metadata.IdentityStoreConfigurationMetaData;
+import org.picketlink.idm.spi.configuration.metadata.IdentityStoreMappingMetaData;
+import org.picketlink.idm.spi.configuration.metadata.RealmConfigurationMetaData;
 
 import org.exoplatform.commons.cache.future.FutureExoCache;
 import org.exoplatform.commons.cache.future.Loader;
@@ -37,6 +46,14 @@ import org.exoplatform.services.organization.idm.PicketLinkIDMService;
 import org.exoplatform.services.organization.idm.UserDAOImpl;
 
 public class CacheableUserHandlerImpl extends UserDAOImpl {
+
+  /**
+   * The option that makes an identity store whose class folds the names of
+   * USER objects match them whatever their case
+   */
+  private static final String                        CASE_INSENSITIVE_OPTION = "allowNotCaseSensitiveSearch";
+
+  private static final String                        USER_TYPE               = "USER";
 
   private final ExoCache<String, User>               userCache;
 
@@ -57,11 +74,22 @@ public class CacheableUserHandlerImpl extends UserDAOImpl {
    */
   private final ThreadLocal<Boolean>                 disableCacheInThread = new ThreadLocal<>();
 
+  /**
+   * Whether every identity store that can hold USER objects declares
+   * allowNotCaseSensitiveSearch as true, with a store class that folds names
+   * under it and a realm whose user type is USER, as read from the IDM
+   * configuration the service parsed. When it does, an account has one cache
+   * entry under its lower-cased name, whatever spelling a caller or a writer
+   * holds.
+   */
+  private final boolean                                caseInsensitiveKeys;
+
   @SuppressWarnings("unchecked")
   public CacheableUserHandlerImpl(OrganizationCacheHandler organizationCacheHandler,
                                   PicketLinkIDMOrganizationServiceImpl orgService,
                                   PicketLinkIDMService idmService) {
     super(orgService, idmService);
+    this.caseInsensitiveKeys = isCaseInsensitiveUserSearch(idmService.getConfigMD());
     this.userCache = organizationCacheHandler.getUserCache();
     futureUserCache = new FutureExoCache<>(new Loader<String, User, UserStatus>() {
       @Override
@@ -146,12 +174,13 @@ public class CacheableUserHandlerImpl extends UserDAOImpl {
   public User findUserByName(String userName, UserStatus status) throws Exception {
     User user = null;
     if (disableCacheInThread.get() == null || !disableCacheInThread.get()) {
-      user = futureUserCache.get(status, userName);
-      if (user != null && !user.getUserName().equals(userName)) {
-        // Asked under another spelling than the stored one, which is the only
-        // name a write of the user evicts: keep no entry under it. The load
-        // put it on this node only, so no other node holds it
-        userCache.removeLocal(userName);
+      String key = key(userName);
+      user = futureUserCache.get(status, key);
+      if (user != null && !key(user.getUserName()).equals(key)) {
+        // The store matched a name that is not the stored login's key, which
+        // is the only key a write of the user evicts: keep no entry under it.
+        // The load put it on this node only, so no other node holds it
+        userCache.removeLocal(key);
       }
     } else {
       user = super.findUserByName(userName, status);
@@ -179,15 +208,18 @@ public class CacheableUserHandlerImpl extends UserDAOImpl {
   }
 
   /**
-   * Evicts one account, by its stored login, so that the next read reaches
-   * the store: a writer that bypassed this handler left the cached copy
-   * behind
+   * Evicts one account so that the next read reaches the store: a writer that
+   * bypassed this handler left the cached copy behind. When every store that
+   * can hold USER objects declares allowNotCaseSensitiveSearch as true, with a
+   * store class that folds names and a realm whose user type is USER, the
+   * account is evicted whatever the spelling of the name given; otherwise, as
+   * with the shipped LDAP and MSAD configurations, pass the stored login.
    *
-   * @param userName the stored login
+   * @param userName the login of the account
    */
   public void clearCache(String userName) {
     if (StringUtils.isNotBlank(userName)) {
-      userCache.remove(userName);
+      userCache.remove(key(userName));
     }
   }
 
@@ -199,9 +231,90 @@ public class CacheableUserHandlerImpl extends UserDAOImpl {
     disableCacheInThread.remove();
   }
 
+  /**
+   * Reads whether every identity store that can hold USER objects declares
+   * allowNotCaseSensitiveSearch as true, so that two accounts cannot differ by
+   * case alone. Those stores are the default store and the stores USER is
+   * mapped to, in every repository of the configuration. A store counts only
+   * when its class folds the names of USER objects under the option (a
+   * {@link PatchedHibernateIdentityStoreImpl}), and only when every realm maps
+   * its user type to USER, the type name that class folds. A store that does
+   * not declare the option, whatever its class defaults to, a class that
+   * cannot be loaded and a configuration that cannot be read count as not
+   * matching: the user cache then keys by the exact name.
+   *
+   * @param  configMD the IDM configuration the service parsed
+   * @return          true when every such store qualifies
+   */
+  static boolean isCaseInsensitiveUserSearch(IdentityConfigurationMetaData configMD) {
+    if (configMD == null
+        || configMD.getRepositories() == null
+        || configMD.getIdentityStores() == null
+        || !isUserTypeOfEveryRealm(configMD.getRealms())) {
+      return false;
+    }
+    Set<String> userStoreIds = new HashSet<>();
+    for (IdentityRepositoryConfigurationMetaData repository : configMD.getRepositories()) {
+      if (StringUtils.isNotBlank(repository.getDefaultIdentityStoreId())) {
+        userStoreIds.add(repository.getDefaultIdentityStoreId());
+      }
+      List<IdentityStoreMappingMetaData> mappings = repository.getIdentityStoreToIdentityObjectTypeMappings();
+      if (mappings != null) {
+        for (IdentityStoreMappingMetaData mapping : mappings) {
+          List<String> types = mapping.getIdentityObjectTypeMappings();
+          if (types != null && types.stream().anyMatch(USER_TYPE::equalsIgnoreCase)) {
+            userStoreIds.add(mapping.getIdentityStoreId());
+          }
+        }
+      }
+    }
+    return !userStoreIds.isEmpty()
+           && userStoreIds.stream().allMatch(storeId -> isCaseInsensitive(configMD.getIdentityStores(), storeId));
+  }
+
+  private static boolean isUserTypeOfEveryRealm(List<RealmConfigurationMetaData> realms) {
+    return realms != null
+           && !realms.isEmpty()
+           && realms.stream().allMatch(realm -> USER_TYPE.equalsIgnoreCase(realm.getIdentityMapping()));
+  }
+
   private void evictUser(String userName) {
-    futureUserCache.removeFuture(userName);
-    userCache.remove(userName);
+    String key = key(userName);
+    futureUserCache.removeFuture(key);
+    userCache.remove(key);
+  }
+
+  /**
+   * @param  userName the name of an account, in any spelling
+   * @return          the key of its entry in the user cache: the name
+   *                  lower-cased in the default locale, as the stores fold it,
+   *                  when every store that can hold USER objects declares
+   *                  allowNotCaseSensitiveSearch as true (with a store class
+   *                  that folds names and a realm whose user type is USER),
+   *                  else the name itself, as is a null or a blank one
+   */
+  private String key(String userName) {
+    return caseInsensitiveKeys && StringUtils.isNotBlank(userName) ? userName.toLowerCase(Locale.getDefault()) : userName;
+  }
+
+  private static boolean isCaseInsensitive(List<IdentityStoreConfigurationMetaData> stores, String storeId) {
+    return stores.stream()
+                 .filter(store -> StringUtils.equals(store.getId(), storeId))
+                 .anyMatch(store -> "true".equalsIgnoreCase(store.getOptionSingleValue(CASE_INSENSITIVE_OPTION))
+                                    && foldsUserNames(store.getClassName()));
+  }
+
+  private static boolean foldsUserNames(String storeClassName) {
+    if (StringUtils.isBlank(storeClassName)) {
+      return false;
+    }
+    try {
+      return PatchedHibernateIdentityStoreImpl.class.isAssignableFrom(Class.forName(storeClassName,
+                                                                                    false,
+                                                                                    CacheableUserHandlerImpl.class.getClassLoader()));
+    } catch (ClassNotFoundException | LinkageError e) {
+      return false;
+    }
   }
 
   private void evictMemberships(String userName) {
