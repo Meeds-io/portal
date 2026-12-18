@@ -18,6 +18,7 @@
  */
 package org.exoplatform.web.login.recovery;
 
+import org.exoplatform.account.setup.web.AccountSetupService;
 import org.exoplatform.container.xml.InitParams;
 import org.exoplatform.container.xml.ValueParam;
 import org.exoplatform.services.organization.OrganizationService;
@@ -36,6 +37,7 @@ import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
 
+import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 
 @RunWith(MockitoJUnitRunner.class)
@@ -180,5 +182,99 @@ public class DefaultChangePasswordConnectorTest {
 
   private DefaultChangePasswordConnector connector() {
     return new DefaultChangePasswordConnector(new InitParams(), organizationService, cookieTokenService);
+  }
+
+  @Test
+  public void testChangingRootPasswordClearsTheChangeRequirement() throws Exception {
+    User root = new UserImpl("root");
+    root.setOriginatingStore(OrganizationService.INTERNAL_STORE);
+    UserDAOImpl userHandler = Mockito.mock(UserDAOImpl.class);
+    Mockito.when(userHandler.findUserByName("root", UserStatus.ANY)).thenReturn(root);
+    Mockito.when(organizationService.getUserHandler()).thenReturn(userHandler);
+    AccountSetupService accountSetupService =
+        Mockito.mock(AccountSetupService.class);
+    DefaultChangePasswordConnector connector =
+        new DefaultChangePasswordConnector(new InitParams(), organizationService, cookieTokenService) {
+          @Override
+          protected AccountSetupService getAccountSetupService() {
+            return accountSetupService;
+          }
+        };
+
+    connector.changePassword("root", "newPassword");
+
+    Mockito.verify(accountSetupService).rootPasswordChanged("newPassword");
+    Mockito.verify(cookieTokenService).deleteTokensByUsernameAndType("root", CookieTokenService.FORGOT_PASSWORD_TOKEN);
+  }
+
+  @Test
+  public void testChangingRootPasswordSucceedsEvenIfClearingTheRequirementFails() throws Exception {
+    User root = new UserImpl("root");
+    root.setOriginatingStore(OrganizationService.INTERNAL_STORE);
+    UserDAOImpl userHandler = Mockito.mock(UserDAOImpl.class);
+    Mockito.when(userHandler.findUserByName("root", UserStatus.ANY)).thenReturn(root);
+    Mockito.when(organizationService.getUserHandler()).thenReturn(userHandler);
+    AccountSetupService accountSetupService =
+        Mockito.mock(AccountSetupService.class);
+    Mockito.doThrow(new IllegalStateException("store down")).when(accountSetupService).rootPasswordChanged(Mockito.anyString());
+    DefaultChangePasswordConnector connector =
+        new DefaultChangePasswordConnector(new InitParams(), organizationService, cookieTokenService) {
+          @Override
+          protected AccountSetupService getAccountSetupService() {
+            return accountSetupService;
+          }
+        };
+
+    connector.changePassword("root", "newPassword");
+
+    Mockito.verify(userHandler).saveUser(root, true);
+  }
+
+  @Test
+  public void testChangingAnotherPasswordDoesNotTouchTheRequirement() throws Exception {
+    User john = new UserImpl("john");
+    john.setOriginatingStore(OrganizationService.INTERNAL_STORE);
+    UserDAOImpl userHandler = Mockito.mock(UserDAOImpl.class);
+    Mockito.when(userHandler.findUserByName("john", UserStatus.ANY)).thenReturn(john);
+    Mockito.when(organizationService.getUserHandler()).thenReturn(userHandler);
+    AccountSetupService accountSetupService =
+        Mockito.mock(AccountSetupService.class);
+    DefaultChangePasswordConnector connector =
+        new DefaultChangePasswordConnector(new InitParams(), organizationService, cookieTokenService) {
+          @Override
+          protected AccountSetupService getAccountSetupService() {
+            return accountSetupService;
+          }
+        };
+
+    connector.changePassword("john", "newPassword");
+
+    Mockito.verifyNoInteractions(accountSetupService);
+  }
+
+  @Test
+  public void testChangingRootPasswordToTheCurrentGeneratedOneIsRefused() throws Exception {
+    User root = new UserImpl("root");
+    root.setOriginatingStore(OrganizationService.INTERNAL_STORE);
+    UserDAOImpl userHandler = Mockito.mock(UserDAOImpl.class);
+    Mockito.when(userHandler.findUserByName("root", UserStatus.ANY)).thenReturn(root);
+    Mockito.when(organizationService.getUserHandler()).thenReturn(userHandler);
+    AccountSetupService accountSetupService = Mockito.mock(AccountSetupService.class);
+    Mockito.when(accountSetupService.isRootPasswordChangeRequired()).thenReturn(true);
+    Mockito.when(accountSetupService.isRootPassword("generated")).thenReturn(true);
+    DefaultChangePasswordConnector connector =
+        new DefaultChangePasswordConnector(new InitParams(), organizationService, cookieTokenService) {
+          @Override
+          protected AccountSetupService getAccountSetupService() {
+            return accountSetupService;
+          }
+        };
+
+    assertThrows("the generated password typed again must be refused",
+                 IllegalArgumentException.class,
+                 () -> connector.changePassword("root", "generated"));
+
+    Mockito.verify(userHandler, Mockito.never()).saveUser(any(), Mockito.anyBoolean());
+    Mockito.verify(accountSetupService, Mockito.never()).rootPasswordChanged(Mockito.anyString());
   }
 }
