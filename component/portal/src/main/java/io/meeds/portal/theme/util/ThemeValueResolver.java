@@ -41,6 +41,8 @@ public final class ThemeValueResolver {
 
   public static final String       PRIMARY_TEXT_COLOR       = "primaryTextColor";
 
+  public static final String       PRIMARY_FILL_COLOR       = "primaryFillColor";
+
   public static final String       SECONDARY_TEXT_COLOR     = "secondaryTextColor";
 
   public static final String       SECOND_PANEL_BACKGROUND  = "secondPanelBackground";
@@ -179,6 +181,8 @@ public final class ThemeValueResolver {
                                                   ThemeColorCalculator.LIGHT_DRAWER_BACKGROUND);
     if (ThemeColorCalculator.isHexColor(values.get("primaryColor"))) {
       values.put(PRIMARY_TEXT_COLOR, ThemeColorCalculator.readableOn(values.get("primaryColor"), opaque(appBackground)));
+      // a fill under white text: Primary darkened until white reaches 4.5:1 on it
+      values.put(PRIMARY_FILL_COLOR, ThemeColorCalculator.readableOn(values.get("primaryColor"), ThemeColorCalculator.WHITE));
     }
     if (ThemeColorCalculator.isHexColor(values.get("secondaryColor"))) {
       values.put(SECONDARY_TEXT_COLOR, ThemeColorCalculator.readableOn(values.get("secondaryColor"), opaque(appBackground)));
@@ -217,7 +221,7 @@ public final class ThemeValueResolver {
   }
 
   private static boolean isDerivedKey(String key) {
-    return PRIMARY_TEXT_COLOR.equals(key) || SECONDARY_TEXT_COLOR.equals(key) || SECOND_PANEL_BACKGROUND.equals(key)
+    return PRIMARY_TEXT_COLOR.equals(key) || PRIMARY_FILL_COLOR.equals(key) || SECONDARY_TEXT_COLOR.equals(key) || SECOND_PANEL_BACKGROUND.equals(key)
            || COMMENT_BUBBLE_COLOR.equals(key) || DRAWER_COMMENT_BUBBLE.equals(key) || DARK_TINTS.containsKey(key);
   }
 

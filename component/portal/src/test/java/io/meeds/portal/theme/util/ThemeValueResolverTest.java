@@ -20,6 +20,7 @@ package io.meeds.portal.theme.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HashMap;
@@ -86,6 +87,18 @@ public class ThemeValueResolverTest {
     assertEquals("#9BA3A81A", resolved.getDark().get(ThemeValueResolver.SECOND_PANEL_BACKGROUND));
     assertTrue(resolved.getDark().containsKey(ThemeValueResolver.COMMENT_BUBBLE_COLOR));
     assertTrue(resolved.getLight().containsKey(ThemeValueResolver.COMMENT_BUBBLE_COLOR));
+  }
+
+  @Test
+  void thePrimaryFillIsDarkenedUntilWhiteTextReadsOnIt() {
+    ResolvedTheme light = ThemeValueResolver.resolve(DEFAULTS, Map.of("primaryColor", "#F2C230"), Map.of("primaryColor", "#FFE680"));
+    String lightFill = light.getLight().get(ThemeValueResolver.PRIMARY_FILL_COLOR);
+    assertNotEquals("#F2C230", lightFill);
+    assertTrue(ThemeColorCalculator.contrast("#FFFFFF", lightFill) >= 4.5, lightFill);
+    assertTrue(ThemeColorCalculator.contrast("#FFFFFF", light.getDark().get(ThemeValueResolver.PRIMARY_FILL_COLOR)) >= 4.5);
+
+    ResolvedTheme dark = ThemeValueResolver.resolve(DEFAULTS, Map.of("primaryColor", "#123456"), Map.of());
+    assertEquals("#123456", dark.getLight().get(ThemeValueResolver.PRIMARY_FILL_COLOR), "a Primary white already reads on is kept");
   }
 
   @Test

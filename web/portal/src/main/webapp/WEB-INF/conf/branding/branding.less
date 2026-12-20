@@ -288,6 +288,7 @@
 @allPagesAppTextHeaderBackgroundRadius: ~"--allPagesAppTextHeaderBackgroundRadius";
 @allPagesTopBarBackgroundScrollColor: ~"--allPagesTopBarBackgroundScrollColor";
 @allPagesPrimaryTextColor: ~"--allPagesPrimaryTextColor";
+@allPagesPrimaryFillColor: ~"--allPagesPrimaryFillColor";
 @allPagesSecondaryTextColor: ~"--allPagesSecondaryTextColor";
 @allPagesSecondPanelBackground: ~"--allPagesSecondPanelBackground";
 @themeCommentBackgroundColor: ~"--themeCommentBackgroundColor";
@@ -310,6 +311,7 @@
 // Computed per version by the server (ThemeColorCalculator): Primary and Secondary moved until they read as text on
 // the application background, and the second panel, the Grey text color at 10% over the application background
 @primaryTextColor: @primaryColor;
+@primaryFillColor: @primaryColor;
 @secondaryTextColor: @secondaryColor;
 @secondPanelBackground: #6B6B6B1A;
 // the dark version's tints, computed by the server (ThemeValueResolver.DARK_TINTS) on the theme's dark application
@@ -460,6 +462,7 @@
     @{allPagesAppTextHeaderBackgroundRadius}: @appTextHeaderBackgroundRadius;
     @{allPagesTopBarBackgroundScrollColor}: @topBarBackgroundScrollColor;
     @{allPagesPrimaryTextColor}: @primaryTextColor;
+    @{allPagesPrimaryFillColor}: @primaryFillColor;
     @{allPagesSecondaryTextColor}: @secondaryTextColor;
     @{allPagesSecondPanelBackground}: @secondPanelBackground;
     .derivedShades();
