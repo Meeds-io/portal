@@ -35,7 +35,8 @@ import io.meeds.portal.theme.util.ThemeColorCalculator;
  * configuration set: an absent text or icon color is Auto, an absent dark
  * color is Automatic, an image without a dark file shares the light one; and
  * adds the properties the calculator alone produces (Primary and Secondary as
- * text, the second panel, the comment bubbles).
+ * text, the Primary fill under white text, the second panel, the comment
+ * bubbles).
  */
 public final class ThemeValueResolver {
 
