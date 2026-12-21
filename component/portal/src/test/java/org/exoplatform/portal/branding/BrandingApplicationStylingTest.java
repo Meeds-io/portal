@@ -619,6 +619,35 @@ public class BrandingApplicationStylingTest {
   }
 
   @Test
+  public void shouldEmitThePrimaryFillOnWhichWhiteTextReadsInEachVersion() throws Exception {
+    File lessFile = new File(BRANDING_LESS_PATH);
+    assumeTrue("branding.less of web/portal is needed to run the real compilation", lessFile.exists());
+    ConfigurationManager configurationManager = mock(ConfigurationManager.class);
+    when(configurationManager.getInputStream(LESS_FILE_PATH)).thenAnswer(invocation -> new FileInputStream(lessFile));
+    BrandingServiceImpl brandingService = newBrandingService(mock(SettingService.class), configurationManager, defaultInitParams());
+    io.meeds.portal.theme.service.ThemeService themeService = mock(io.meeds.portal.theme.service.ThemeService.class);
+    io.meeds.portal.theme.model.ResolvedTheme resolved =
+                                                        io.meeds.portal.theme.util.ThemeValueResolver.resolve(Map.of("primaryColor",
+                                                                                                                       "#F2C230",
+                                                                                                                       "appBackgroundColor",
+                                                                                                                       "#FFFFFF"),
+                                                                                                                Map.of(),
+                                                                                                                Map.of("primaryColor",
+                                                                                                                       "#FFE680"));
+    when(themeService.resolve((io.meeds.portal.theme.model.Theme) null)).thenReturn(resolved);
+
+    String css = brandingService.compileThemeVersions(themeService).toLowerCase();
+    String lightFill = resolved.getLight().get(io.meeds.portal.theme.util.ThemeValueResolver.PRIMARY_FILL_COLOR).toLowerCase();
+    String darkFill = resolved.getDark().get(io.meeds.portal.theme.util.ThemeValueResolver.PRIMARY_FILL_COLOR).toLowerCase();
+    assertNotEquals("a light Primary is darkened for white text", "#f2c230", lightFill);
+    int dark = css.indexOf(":root[data-display-mode=\"dark\"] {\n");
+    int auto = css.indexOf(":root[data-display-mode=\"auto\"] {\n");
+    assertTrue(css, dark > 0 && auto > dark);
+    assertTrue(css, css.substring(0, dark).contains("--allpagesprimaryfillcolor: " + lightFill));
+    assertTrue(css, css.substring(dark, auto).contains("--allpagesprimaryfillcolor: " + darkFill));
+  }
+
+  @Test
   public void shouldDeriveTheSkinShadesFromTheDarkColorsInTheDarkVersionOnly() throws Exception {
     File lessFile = new File(BRANDING_LESS_PATH);
     assumeTrue("branding.less of web/portal is needed to run the real compilation", lessFile.exists());
