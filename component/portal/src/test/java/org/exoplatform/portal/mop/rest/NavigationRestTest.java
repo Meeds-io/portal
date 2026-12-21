@@ -182,7 +182,7 @@ public class NavigationRestTest extends BaseRestServicesTestCase {
     when(portalConfigService.getUserPortalConfig(anyString(), anyString())).thenReturn(userPortalConfig);
     when(userPortalConfig.getUserPortal()).thenReturn(userPortal);
     when(userPortal.getNodes(any(SiteType.class) , any(Scope.class), any(UserNodeFilterConfig.class),anyBoolean())).thenReturn(nodes);
-    when(userACL.hasEditPermission(any(Page.class), any(Identity.class))).thenReturn(true);
+    when(userACL.hasWritePermission(any(Page.class), any(Identity.class))).thenReturn(true);
     ContainerResponse resp = launcher.service("GET", path, "", null, null, envctx);
     Object entity = resp.getEntity();
 
@@ -190,6 +190,7 @@ public class NavigationRestTest extends BaseRestServicesTestCase {
     assertNotNull(entity);
     List<UserNodeRestEntity> resultUserNodes = (List<UserNodeRestEntity>) resp.getEntity();
     assertEquals(1, resultUserNodes.size());
+    assertTrue(resultUserNodes.get(0).isCanEditPage());
     assertEquals("*:/platform/users", resultUserNodes.get(0).getPageEditPermission());
     assertEquals(1, resultUserNodes.get(0).getPageAccessPermissions().length);
     assertEquals("*:/platform/users", resultUserNodes.get(0).getPageAccessPermissions()[0]);

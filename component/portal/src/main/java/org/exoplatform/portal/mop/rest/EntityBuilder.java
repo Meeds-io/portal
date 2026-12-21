@@ -66,7 +66,7 @@ public class EntityBuilder {
         Page userNodePage = layoutService.getPage(userNode.getPageRef());
         resultNode.setPageAccessPermissions(userNodePage.getAccessPermissions());
         if (!StringUtils.isBlank(userNodePage.getEditPermission())) {
-          resultNode.setCanEditPage(userACL.hasEditPermission(userNodePage, ConversationState.getCurrent().getIdentity()));
+          resultNode.setCanEditPage(userACL.hasWritePermission(userNodePage, ConversationState.getCurrent().getIdentity()));
           resultNode.setPageEditPermission(userNodePage.getEditPermission());
         }
         if (PageType.LINK.equals(PageType.valueOf(userNodePage.getType()))) {
