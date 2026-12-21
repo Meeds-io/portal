@@ -43,6 +43,7 @@ import org.exoplatform.portal.config.TestSerialization;
 import org.exoplatform.portal.config.TestSiteDataImportConserve;
 import org.exoplatform.portal.config.TestSiteDataImportMerge;
 import org.exoplatform.portal.config.TestSiteDataImportOverwrite;
+import org.exoplatform.portal.config.UserACLPagePermissionTest;
 import org.exoplatform.portal.config.UserACLTest;
 import org.exoplatform.portal.mop.dao.ContainerDAOTest;
 import org.exoplatform.portal.mop.dao.DescriptionDAOTest;
@@ -52,6 +53,7 @@ import org.exoplatform.portal.mop.dao.PermissionDAOTest;
 import org.exoplatform.portal.mop.dao.SiteDAOTest;
 import org.exoplatform.portal.mop.dao.WindowDAOTest;
 import org.exoplatform.portal.mop.importer.TestNavigationFragmentImporterRestoreDefaults;
+import org.exoplatform.portal.mop.rest.EntityBuilderCanEditPageTest;
 import org.exoplatform.portal.mop.rest.NavigationRestTest;
 import org.exoplatform.portal.mop.storage.LayoutStorageTest;
 import org.exoplatform.portal.mop.storage.TestDescriptionService;
@@ -93,6 +95,7 @@ import org.exoplatform.portal.mop.storage.cache.model.TestCacheSelectors;
     BrandingApplicationStylingTest.class,
     DefaultGroupVisibilityPluginTest.class,
     UserACLTest.class,
+    UserACLPagePermissionTest.class,
     DynamicPortalLayoutMatcherPluginTest.class,
     DynamicPortalLayoutMatcherTest.class,
     DynamicPortalLayoutServiceTest.class,
@@ -121,6 +124,7 @@ import org.exoplatform.portal.mop.storage.cache.model.TestCacheSelectors;
     BrandingEmailPreviewTest.class,
     BrandingRestResourcesTest.class,
     NavigationRestTest.class,
+    EntityBuilderCanEditPageTest.class,
     GroupRestResourcesTest.class,
     MembershipTypeRestResourcesTest.class,
     UserFieldValidatorTest.class,
