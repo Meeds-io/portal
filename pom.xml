@@ -24,7 +24,7 @@
   <parent>
     <artifactId>maven-parent-pom</artifactId>
     <groupId>io.meeds</groupId>
-    <version>30-M05</version>
+    <version>31-M01</version>
   </parent>
 
   <groupId>io.meeds.portal</groupId>
