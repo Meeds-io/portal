@@ -858,7 +858,7 @@ public class AccountSetupServiceTest {
     Files.writeString(file, "generated");
     try {
       PropertyManager.setProperty(AccountSetupService.ROOT_PASSWORD_OUTPUT_PROPERTY, file.toString());
-      when(settingService.get(any(Context.class), any(Scope.class), eq(AccountSetupService.ROOT_PASSWORD_CHANGE_NODE)))
+      when(settingService.getOrThrow(any(Context.class), any(Scope.class), eq(AccountSetupService.ROOT_PASSWORD_CHANGE_NODE)))
           .thenReturn(new SettingValue("true"));
       AccountSetupService service = new AccountSetupService(settingService,
                                                             mockOrganizationService(mock(UserHandler.class)));
@@ -872,6 +872,29 @@ public class AccountSetupServiceTest {
       Files.deleteIfExists(file);
       Files.deleteIfExists(dir);
     }
+  }
+
+  @Test
+  public void shouldKeepRequiringRootPasswordChangeWhenTheRequirementCanNotBeRead() {
+    when(settingService.getOrThrow(any(Context.class), any(Scope.class), eq(AccountSetupService.ROOT_PASSWORD_CHANGE_NODE)))
+        .thenReturn(new SettingValue("true"))
+        .thenThrow(new IllegalStateException("store down"));
+    AccountSetupService service = new AccountSetupService(settingService, organizationService);
+
+    assertTrue(service.isRootPasswordChangeRequired());
+    assertTrue("a failed read must not lift the requirement", service.isRootPasswordChangeRequired());
+  }
+
+  @Test
+  public void shouldNotRequireRootPasswordChangeWhenNoValueIsKnownAndTheReadFails() {
+    when(settingService.getOrThrow(any(Context.class), any(Scope.class), eq(AccountSetupService.ROOT_PASSWORD_CHANGE_NODE)))
+        .thenThrow(new IllegalStateException("store down"));
+    AccountSetupService service = new AccountSetupService(settingService, organizationService);
+
+    assertFalse(service.isRootPasswordChangeRequired());
+    service.rootPasswordChanged("new-password");
+
+    verify(settingService, never()).remove(any(Context.class), any(Scope.class), any(String.class));
   }
 
   @Test
@@ -934,7 +957,7 @@ public class AccountSetupServiceTest {
 
   @Test
   public void shouldClearTheRequirementEvenWhenTheGeneratedFileLocationIsUnknown() throws Exception {
-    when(settingService.get(any(Context.class), any(Scope.class), eq(AccountSetupService.ROOT_PASSWORD_CHANGE_NODE)))
+    when(settingService.getOrThrow(any(Context.class), any(Scope.class), eq(AccountSetupService.ROOT_PASSWORD_CHANGE_NODE)))
         .thenReturn(new SettingValue("true"));
 
     new AccountSetupService(settingService, mockOrganizationService(mock(UserHandler.class))).rootPasswordChanged("new-password");
@@ -1041,7 +1064,7 @@ public class AccountSetupServiceTest {
     Files.writeString(file, "generated");
     try {
       PropertyManager.setProperty(AccountSetupService.ROOT_PASSWORD_OUTPUT_PROPERTY, file.toString());
-      when(settingService.get(any(Context.class), any(Scope.class), eq(AccountSetupService.ROOT_PASSWORD_CHANGE_NODE)))
+      when(settingService.getOrThrow(any(Context.class), any(Scope.class), eq(AccountSetupService.ROOT_PASSWORD_CHANGE_NODE)))
           .thenReturn(new SettingValue("true"));
       UserHandler userHandler = mock(UserHandler.class);
       AccountSetupService service = new AccountSetupService(settingService, mockOrganizationService(userHandler));
@@ -1196,7 +1219,7 @@ public class AccountSetupServiceTest {
   @Test
   public void shouldCommitTheEnclosingRequestBeforeCheckingTheNewPasswordOfRoot() throws Exception {
     List<String> steps = new ArrayList<>();
-    when(settingService.get(any(Context.class), any(Scope.class), eq(AccountSetupService.ROOT_PASSWORD_CHANGE_NODE)))
+    when(settingService.getOrThrow(any(Context.class), any(Scope.class), eq(AccountSetupService.ROOT_PASSWORD_CHANGE_NODE)))
         .thenReturn(new SettingValue("true"));
     UserHandler userHandler = mock(UserHandler.class);
     OrganizationService orgService = mockOrganizationService(userHandler);

@@ -129,6 +129,9 @@ public class AccountSetupService {
 
   private volatile boolean    bootstrapAttempted              = false;
 
+  // Kept through a store failure: a failed read must not lift the requirement
+  private volatile Boolean    rootPasswordChangeRequired      = null;
+
   public AccountSetupService(SettingService settingService, OrganizationService organizationService) {
     this.settingService = settingService;
     this.organizationService = organizationService;
@@ -379,6 +382,7 @@ public class AccountSetupService {
       if (generatedFile != null) {
         // A generated password is only meant for the first login
         settingService.set(Context.GLOBAL, Scope.GLOBAL, ROOT_PASSWORD_CHANGE_NODE, SettingValue.create("true"));
+        rootPasswordChangeRequired = true;
       }
       RequestLifeCycle.begin((ComponentRequestLifecycle) organizationService);
       try {
@@ -432,8 +436,15 @@ public class AccountSetupService {
    *         must replace, see {@link #ROOT_PASSWORD_RANDOM_PROPERTY}
    */
   public boolean isRootPasswordChangeRequired() {
-    SettingValue<?> value = settingService.get(Context.GLOBAL, Scope.GLOBAL, ROOT_PASSWORD_CHANGE_NODE);
-    return value != null && "true".equals(String.valueOf(value.getValue()));
+    try {
+      SettingValue<?> value = settingService.getOrThrow(Context.GLOBAL, Scope.GLOBAL, ROOT_PASSWORD_CHANGE_NODE);
+      boolean required = value != null && "true".equals(String.valueOf(value.getValue()));
+      rootPasswordChangeRequired = required;
+      return required;
+    } catch (Exception e) {
+      LOG.warn("Can not read whether the root password must be changed, the last value known is kept: {}", e.getMessage());
+      return Boolean.TRUE.equals(rootPasswordChangeRequired);
+    }
   }
 
   /**
@@ -481,6 +492,7 @@ public class AccountSetupService {
       return;
     }
     settingService.remove(Context.GLOBAL, Scope.GLOBAL, ROOT_PASSWORD_CHANGE_NODE);
+    rootPasswordChangeRequired = false;
     try {
       Files.deleteIfExists(getGeneratedPasswordFile());
     } catch (IOException | RuntimeException e) {
@@ -505,6 +517,7 @@ public class AccountSetupService {
       }
       try {
         settingService.remove(Context.GLOBAL, Scope.GLOBAL, ROOT_PASSWORD_CHANGE_NODE);
+        rootPasswordChangeRequired = false;
       } catch (Exception e) {
         LOG.error("Can not forget the root password change requirement of the failed bootstrap: {}", e.getMessage());
       }
