@@ -496,7 +496,8 @@ public class UserDAOImpl extends AbstractDAOImpl implements UserHandler {
         IdentitySession session = service_.getIdentitySession();
         org.picketlink.idm.api.User idmUser = session.getPersistenceManager().findUser(user.getUserName());
 
-        authenticated = service_.getExtendedAttributeManager().validatePassword(idmUser, password);
+        authenticated = service_.getExtendedAttributeManager()
+                                .validatePassword(idmUser, password, this::endTransactionBeforeHashing);
       } catch (Exception e) {
         handleException("Cannot authenticate user: " + user.getUserName() + "; ", e);
       }
@@ -508,6 +509,19 @@ public class UserDAOImpl extends AbstractDAOImpl implements UserHandler {
 
     return authenticated;
   }
+
+  /**
+   * Commits the identity transaction of the request and opens a new one, which
+   * takes a database connection at its first read only, so that none is held
+   * while a password is hashed. Does nothing when no transaction is active.
+   */
+  private void endTransactionBeforeHashing() {
+    if (orgService.isStarted(null)) {
+      orgService.endRequest(null);
+      orgService.startRequest(null);
+    }
+  }
+
   public LazyPageList findUsers(Query q) throws Exception {
     if (log.isTraceEnabled()) {
       Tools.logMethodIn(log, LogLevel.TRACE, "findUsers", new Object[] { "q", q });
