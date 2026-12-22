@@ -693,6 +693,7 @@ public class AccountSetupServiceTest {
 
   @Test
   public void shouldNotReplacePasswordWhenAnotherNodeRecordedTheSetupFirst() throws Exception {
+    assumePosixFileSystem();
     Path dir = Files.createTempDirectory("root-pwd");
     Path file = dir.resolve("root-password");
     try {
@@ -717,7 +718,7 @@ public class AccountSetupServiceTest {
 
   @Test
   public void shouldGenerateRandomRootPasswordIntoOwnerOnlyFile() throws Exception {
-    Assume.assumeTrue(java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+    assumePosixFileSystem();
     Path dir = Files.createTempDirectory("root-pwd");
     Path file = dir.resolve("root-password");
     try {
@@ -747,6 +748,7 @@ public class AccountSetupServiceTest {
 
   @Test
   public void shouldWriteGeneratedPasswordToWellKnownLocationUnderDataDirOrItsLegacyName() throws Exception {
+    assumePosixFileSystem();
     for (String property : new String[] { AccountSetupService.DATA_DIR_PROPERTY,
         AccountSetupService.LEGACY_DATA_DIR_PROPERTY }) {
       Path dataDir = Files.createTempDirectory("data");
@@ -772,6 +774,7 @@ public class AccountSetupServiceTest {
 
   @Test
   public void shouldKeepTheSetupScreenWhenNoLocationIsKnownForTheGeneratedPassword() throws Exception {
+    assumePosixFileSystem();
     PropertyManager.setProperty(AccountSetupService.ROOT_PASSWORD_RANDOM_PROPERTY, "true");
     UserHandler userHandler = mock(UserHandler.class);
     AccountSetupService service = firstStart(new AtomicBoolean(false), mockOrganizationService(userHandler));
@@ -784,6 +787,7 @@ public class AccountSetupServiceTest {
 
   @Test
   public void shouldNotOverwriteAnExistingPasswordFile() throws Exception {
+    assumePosixFileSystem();
     Path dir = Files.createTempDirectory("root-pwd");
     Path file = dir.resolve("root-password");
     try {
@@ -806,6 +810,7 @@ public class AccountSetupServiceTest {
 
   @Test
   public void shouldForgetTheSetupAndRemoveTheFileWhenRootCanNotBeUpdated() throws Exception {
+    assumePosixFileSystem();
     Path dir = Files.createTempDirectory("root-pwd");
     Path file = dir.resolve("root-password");
     try {
@@ -830,6 +835,7 @@ public class AccountSetupServiceTest {
 
   @Test
   public void shouldKeepTheGeneratedFileAndTheSetupOnceThePasswordIsStored() throws Exception {
+    assumePosixFileSystem();
     Path dir = Files.createTempDirectory("root-pwd");
     Path file = dir.resolve("root-password");
     try {
@@ -932,6 +938,7 @@ public class AccountSetupServiceTest {
 
   @Test
   public void shouldStillRemoveTheFileWhenTheRecordedSetupCanNotBeForgotten() throws Exception {
+    assumePosixFileSystem();
     Path dir = Files.createTempDirectory("root-pwd");
     Path file = dir.resolve("root-password");
     try {
@@ -1010,6 +1017,7 @@ public class AccountSetupServiceTest {
 
   @Test
   public void shouldForgetTheSetupEvenWhenTheRequirementCanNotBeRemovedDuringTheRollback() throws Exception {
+    assumePosixFileSystem();
     Path dir = Files.createTempDirectory("root-pwd");
     Path file = dir.resolve("root-password");
     try {
@@ -1037,7 +1045,7 @@ public class AccountSetupServiceTest {
 
   @Test
   public void shouldRefuseAGeneratedPasswordFileInADirectoryWritableByOtherUsers() throws Exception {
-    Assume.assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+    assumePosixFileSystem();
     Path dir = Files.createTempDirectory("root-pwd");
     Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxrwxrwx"));
     Path file = dir.resolve("root-password");
@@ -1083,6 +1091,7 @@ public class AccountSetupServiceTest {
 
   @Test
   public void shouldRollBackWhenTheStoredPasswordIsNotTheOneJustSet() throws Exception {
+    assumePosixFileSystem();
     Path dir = Files.createTempDirectory("root-pwd");
     Path file = dir.resolve("root-password");
     try {
@@ -1234,5 +1243,10 @@ public class AccountSetupServiceTest {
     service.rootPasswordChanged("new-password");
 
     assertEquals(List.of("commit", "read"), steps);
+  }
+
+  // Random mode refuses a file system that can not restrict its file to its owner
+  private static void assumePosixFileSystem() {
+    Assume.assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
   }
 }
