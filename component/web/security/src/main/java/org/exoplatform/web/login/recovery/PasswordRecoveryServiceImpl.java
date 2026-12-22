@@ -249,9 +249,9 @@ public class PasswordRecoveryServiceImpl implements PasswordRecoveryService {
 
   /**
    * Ends every session of the account once its password, set from a reset or
-   * an onboarding link, is committed: none is kept, the link being followed
-   * outside any session of the account. A failure is logged and does not undo
-   * the change.
+   * an onboarding link, is committed: none is kept, the session the link is
+   * followed from included, as for root sent to change a generated password.
+   * A failure is logged and does not undo the change.
    */
   private void revokeSessions(String username) {
     try {
