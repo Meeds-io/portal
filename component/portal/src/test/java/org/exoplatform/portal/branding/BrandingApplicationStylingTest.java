@@ -835,6 +835,56 @@ public class BrandingApplicationStylingTest {
   }
 
   @Test
+  public void shouldTellWhetherTheTopBarOfEachVersionLetsThePageBackgroundThrough() {
+    // a colour at rest or once scrolled that is not fully opaque, each version on its own
+    assertTopBarTransparent(Map.of("topBarBackgroundColor", "#FFFFFF00"), Map.of("topBarBackgroundColor", "#14181BFF"), true, false);
+    assertTopBarTransparent(Map.of("topBarBackgroundColor", "#FFFFFF", "topBarBackgroundScrollColor", "#FFFFFFC7"),
+                            Map.of("topBarBackgroundColor", "transparent"),
+                            true,
+                            true);
+    assertTopBarTransparent(Map.of("topBarBackgroundColor", "#FFFFFFFF", "topBarBackgroundScrollColor", "#FF0000FF"),
+                            Map.of("topBarBackgroundScrollColor", "#1E232880"),
+                            false,
+                            true);
+    assertTopBarTransparent(Map.of(), Map.of(), false, false);
+  }
+
+  @Test
+  public void shouldTellWhetherTheTopBarLetsThePageBackgroundThroughBeforeTheThemesAreReady() {
+    SettingService settingService = mock(SettingService.class);
+    stub(settingService, "topBarBackgroundScrollColor", "#FFFFFFC7");
+    BrandingServiceImpl brandingService = newBrandingService(settingService, mock(ConfigurationManager.class), defaultInitParams());
+    assertTrue(brandingService.isTopBarTransparent(false));
+    // a page has the light version only then
+    assertFalse(brandingService.isTopBarTransparent(true));
+    // the configured Topbar colour is opaque
+    assertFalse(newBrandingService(mock(SettingService.class),
+                                   mock(ConfigurationManager.class),
+                                   defaultInitParams()).isTopBarTransparent(false));
+  }
+
+  private void assertTopBarTransparent(Map<String, String> light,
+                                       Map<String, String> dark,
+                                       boolean lightExpected,
+                                       boolean darkExpected) {
+    BrandingServiceImpl brandingService = newBrandingService(mock(SettingService.class), mock(ConfigurationManager.class), defaultInitParams());
+    io.meeds.portal.theme.service.ThemeService themeService = mock(io.meeds.portal.theme.service.ThemeService.class);
+    io.meeds.portal.theme.model.ResolvedTheme resolved = new io.meeds.portal.theme.model.ResolvedTheme();
+    resolved.setLight(new HashMap<>(light));
+    resolved.setDark(new HashMap<>(dark));
+    when(themeService.resolve((io.meeds.portal.theme.model.Theme) null)).thenReturn(resolved);
+    when(themeService.getState()).thenReturn(new io.meeds.portal.theme.model.BrandingState(1, true, null, null, null, null, null, null, null, null, null, 0));
+    brandingService.setThemeService(themeService);
+    io.meeds.portal.theme.ThemeReadiness.setReady();
+    try {
+      assertEquals(lightExpected, brandingService.isTopBarTransparent(false));
+      assertEquals(darkExpected, brandingService.isTopBarTransparent(true));
+    } finally {
+      io.meeds.portal.theme.ThemeReadiness.reset();
+    }
+  }
+
+  @Test
   public void shouldCompileOneVersionsValuesOrRefuseThemWithTheCompilationCode() throws Exception {
     File lessFile = new File(BRANDING_LESS_PATH);
     assumeTrue("branding.less of web/portal is needed to run the real compilation", lessFile.exists());

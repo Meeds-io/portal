@@ -210,6 +210,14 @@ public final class ThemeColorCalculator {
     return value != null && value.trim().matches("#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})");
   }
 
+  /**
+   * @return true for the transparent keyword or a hex color that is not
+   *         fully opaque: what is behind the element shows through it
+   */
+  public static boolean isTranslucent(String color) {
+    return "transparent".equals(color == null ? null : color.trim()) || isHexColor(color) && !"FF".equals(alpha(color));
+  }
+
   public static boolean sameColor(String color1, String color2) {
     return isHexColor(color1) && isHexColor(color2) && format(parse(color1)).equals(format(parse(color2)))
            && alpha(color1).equals(alpha(color2));
