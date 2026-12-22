@@ -27,6 +27,8 @@ import org.exoplatform.services.log.Log;
 import org.exoplatform.web.security.codec.AbstractCodec;
 import org.exoplatform.web.security.codec.CodecInitializer;
 import org.exoplatform.web.security.security.TokenServiceInitializationException;
+import org.gatein.portal.idm.impl.credential.HashRefusedException;
+import org.gatein.portal.idm.impl.credential.TwoStepCredentialEncoder;
 import org.picketlink.idm.api.Attribute;
 import org.picketlink.idm.api.AttributesManager;
 import org.picketlink.idm.api.CredentialEncoder;
@@ -37,8 +39,22 @@ import org.picketlink.idm.impl.credential.HashingEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
-public class Argon2IdPasswordEncoder extends HashingEncoder {
+/**
+ * Hashes the passwords with Argon2id, each account with its own salt.
+ * <p>
+ * A password check compares the stored hash with what
+ * {@link #prepareEncoding(String, String, Consumer)} computes, and never calls
+ * {@link #encodeCredential(String, String)}. A subclass that overrides
+ * {@code encodeCredential} to return another value must therefore override
+ * {@code prepareEncoding} the same way, and store the salt of the account in its
+ * {@code passwordSalt128} attribute.
+ */
+public class Argon2IdPasswordEncoder extends HashingEncoder implements TwoStepCredentialEncoder {
 
   private static final Log        LOG                                               =
                                       ExoLogger.getLogger(Argon2IdPasswordEncoder.class);
@@ -65,23 +81,84 @@ public class Argon2IdPasswordEncoder extends HashingEncoder {
 
   public static final String      DEFAULT_SECURE_RANDOM_PROVIDER_REGISTRY_NAME      = "secureRandomProvider";
 
+  /**
+   * Bounds the hashes of {@link #prepareEncoding(String, String, Consumer)}
+   * computed at once: each one takes a processor and
+   * {@link #ARGON2_MEMORY_LIMIT} KB of heap, and holds no database connection
+   * that would limit them
+   */
+  static final Semaphore          HASH_PERMITS                                      =
+                                              new Semaphore(Math.max(2, Runtime.getRuntime().availableProcessors()), true);
+
+  /**
+   * How long a hash waits for its turn, in milliseconds
+   */
+  static final long               HASH_WAIT_TIMEOUT                                 = 10000L;
+
+  private final Semaphore         hashPermits;
+
+  private final long              hashWaitTimeout;
+
   private SecureRandomProvider    registeredSecureRandomProvider;
 
   private String                  secureRandomAlgorithm;
 
   private static CodecInitializer codecInitializer;
 
+  public Argon2IdPasswordEncoder() {
+    this(HASH_PERMITS, HASH_WAIT_TIMEOUT);
+  }
+
+  Argon2IdPasswordEncoder(Semaphore hashPermits, long hashWaitTimeout) {
+    this.hashPermits = hashPermits;
+    this.hashWaitTimeout = hashWaitTimeout;
+  }
+
   @Override
   public String encodeCredential(String username, String rawPassword) {
-    Argon2Parameters.Builder builder =
-                                     new Argon2Parameters.Builder(Argon2Parameters.ARGON2_id).withIterations(ARGON2_HASHING_ITERATIONS)
-                                                                                             .withMemoryAsKB(ARGON2_MEMORY_LIMIT)
-                                                                                             .withParallelism(ARGON2_PARALLEL_EXECUTIONS)
-                                                                                             .withSalt(getStoredSalt(username));
-    Argon2BytesGenerator generator = new Argon2BytesGenerator();
-    generator.init(builder.build());
+    return encode(hash(getParameters(username, null), rawPassword));
+  }
+
+  @Override
+  public Supplier<String> prepareEncoding(String username, String rawPassword, Consumer<String> newSalt) {
+    Argon2Parameters parameters = getParameters(username, newSalt);
+    return () -> encode(hashWithPermit(parameters, rawPassword));
+  }
+
+  private Argon2Parameters getParameters(String username, Consumer<String> newSalt) {
+    return new Argon2Parameters.Builder(Argon2Parameters.ARGON2_id).withIterations(ARGON2_HASHING_ITERATIONS)
+                                                                   .withMemoryAsKB(ARGON2_MEMORY_LIMIT)
+                                                                   .withParallelism(ARGON2_PARALLEL_EXECUTIONS)
+                                                                   .withSalt(getSalt(username, newSalt))
+                                                                   .build();
+  }
+
+  byte[] hash(Argon2Parameters parameters, String rawPassword) {
     byte[] hash = new byte[ARGON2_HASH_LENGTH];
+    Argon2BytesGenerator generator = new Argon2BytesGenerator();
+    generator.init(parameters);
     generator.generateBytes(rawPassword.getBytes(StandardCharsets.UTF_8), hash, 0, hash.length);
+    return hash;
+  }
+
+  private byte[] hashWithPermit(Argon2Parameters parameters, String rawPassword) {
+    try {
+      if (!hashPermits.tryAcquire(hashWaitTimeout, TimeUnit.MILLISECONDS)) {
+        LOG.warn("Password not hashed: too many hashes are waiting, no turn after {} ms", hashWaitTimeout);
+        throw new HashRefusedException("Password not hashed: no turn after " + hashWaitTimeout + " ms");
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException("Password not hashed: interrupted while waiting for its turn", e);
+    }
+    try {
+      return hash(parameters, rawPassword);
+    } finally {
+      hashPermits.release();
+    }
+  }
+
+  private String encode(byte[] hash) {
     try {
       return getCodec().encode(Hex.encodeHexString(hash));
     } catch (TokenServiceInitializationException e) {
@@ -117,14 +194,22 @@ public class Argon2IdPasswordEncoder extends HashingEncoder {
     LOG.info("Algorithm {} will be used for random generating of password salts", secureRandomAlgorithm);
   }
 
-  private byte[] getStoredSalt(String username) {
+  /**
+   * Gives the salt of an account. The one generated for an account that has none
+   * is given to newSalt, or stored at once when newSalt is null.
+   */
+  private byte[] getSalt(String username, Consumer<String> newSalt) {
     try {
       AttributesManager attributesManager = getIdentitySession().getAttributesManager();
       Attribute salt = attributesManager.getAttribute(username, PASSWORD_SALT_USER_ATTRIBUTE);
       if (salt == null) {
         byte[] generatedSalt = generateRandomSalt();
         String saltString = Hex.encodeHexString(generatedSalt);
-        attributesManager.addAttribute(username, PASSWORD_SALT_USER_ATTRIBUTE, saltString);
+        if (newSalt == null) {
+          attributesManager.addAttribute(username, PASSWORD_SALT_USER_ATTRIBUTE, saltString);
+        } else {
+          newSalt.accept(saltString);
+        }
         return generatedSalt;
       } else {
         return Hex.decodeHex(((String) salt.getValue()).toCharArray());
