@@ -59,11 +59,14 @@ public class NewUserEventListener extends UserEventListener {
 
   @Override
   public void postSave(User user, boolean isNew) throws Exception {
+    if (!isNew) {
+      return;
+    }
     UserProfile up = organizationService.getUserProfileHandler().createUserProfileInstance(user.getUserName());
     organizationService.getUserProfileHandler().saveUserProfile(up, false);
     if (config == null)
       return;
-    if (isNew && !config.isIgnoreUser(user.getUserName())) {
+    if (!config.isIgnoreUser(user.getUserName())) {
       createDefaultUserMemberships(user);
     }
   }
