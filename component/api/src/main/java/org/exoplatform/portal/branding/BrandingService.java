@@ -426,6 +426,14 @@ public interface BrandingService {
   boolean isTopBarSticky();
 
   /**
+   * @param dark true for the dark version of the theme in use, false for its
+   *          light version
+   * @return true when that version's Topbar colour, at rest or once scrolled,
+   *         is not fully opaque: the page background shows through the Topbar
+   */
+  boolean isTopBarTransparent(boolean dark);
+
+  /**
    * @return Application title text default {@link Background} file identifier
    */
   Long getAppTextTitleBackgroundId();

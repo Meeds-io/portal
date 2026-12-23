@@ -221,6 +221,8 @@ public class BrandingServiceImpl implements BrandingService, Startable {
 
   public static final String   TOP_BAR_BG_COLOR_THEME_STYLE_KEY   = "topBarBackgroundColor";
 
+  public static final String   TOP_BAR_BG_SCROLL_COLOR_THEME_STYLE_KEY = "topBarBackgroundScrollColor";
+
   private static final String  THEME_APP_PREFIX                   = "app";
 
   private static final String  THEME_PAGE_PREFIX                  = "page";
@@ -1005,6 +1007,22 @@ public class BrandingServiceImpl implements BrandingService, Startable {
     String value = storedValue == null || storedValue.getValue() == null ? themeVariables.get(TOP_BAR_STICKY_THEME_STYLE_KEY) :
                                                                           storedValue.getValue().toString();
     return Boolean.parseBoolean(value);
+  }
+
+  @Override
+  public boolean isTopBarTransparent(boolean dark) {
+    ThemeService service = getThemeService();
+    Map<String, String> values;
+    if (service != null) {
+      ResolvedTheme resolved = getResolvedThemeInUse(service);
+      values = dark ? resolved.getDark() : resolved.getLight();
+    } else {
+      // before the theme services are ready, a page has the light version only
+      values = dark ? Collections.emptyMap() : getThemeStyle();
+    }
+    return values != null
+        && (ThemeColorCalculator.isTranslucent(values.get(TOP_BAR_BG_COLOR_THEME_STYLE_KEY))
+            || ThemeColorCalculator.isTranslucent(values.get(TOP_BAR_BG_SCROLL_COLOR_THEME_STYLE_KEY)));
   }
 
   @Override

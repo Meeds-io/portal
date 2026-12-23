@@ -47,6 +47,15 @@ public class ThemeColorCalculatorTest {
     assertEquals(ratio, ThemeColorCalculator.roundedContrast(text, background), 0.001);
   }
 
+  @ParameterizedTest
+  @CsvSource({
+    "#FFFFFF00,true", "#FFFFFFC7,true", "#ffffffc7,true", "#FFF8,true", "transparent,true", "' transparent ',true",
+    "#FFFFFF,false", "#FFFFFFFF,false", "#ffffffff,false", "#FFF,false", "#FFFF,false", "initial,false", "'',false", ",false",
+  })
+  void aColorIsTranslucentWhenItIsNotFullyOpaque(String color, boolean translucent) {
+    assertEquals(translucent, ThemeColorCalculator.isTranslucent(color));
+  }
+
   @Test
   void aMixIsLessMixRoundedAsLessRounds() {
     // 169 * 0.25 + 35 * 0.75 = 68.5, rounded up as Less writes it (the light-to-dark stylesheet test pins the same value)
