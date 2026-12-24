@@ -24,13 +24,16 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
@@ -43,6 +46,10 @@ import java.util.ResourceBundle;
 import java.util.Vector;
 import java.util.concurrent.TimeUnit;
 
+import jakarta.servlet.ServletContext;
+import jakarta.servlet.http.HttpServletRequest;
+
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -53,11 +60,14 @@ import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
 
 import org.exoplatform.commons.utils.MailUtils;
+import org.exoplatform.commons.utils.PropertyManager;
 import org.exoplatform.container.ExoContainerContext;
+import org.exoplatform.container.PortalContainer;
 import org.exoplatform.container.component.RequestLifeCycle;
 import org.exoplatform.container.xml.InitParams;
 import org.exoplatform.container.xml.ValueParam;
 import org.exoplatform.portal.branding.BrandingService;
+import org.exoplatform.services.log.Log;
 import org.exoplatform.services.mail.MailService;
 import org.exoplatform.services.mail.Message;
 import org.exoplatform.services.organization.OrganizationService;
@@ -107,22 +117,25 @@ public class PasswordRecoveryServiceImplTest {
 
   private ResourceBundle              bundle;
 
+  private String                      previousDomain;
+
+  private String                      previousDevelopping;
+
+  private Log                         previousLog;
+
+  @After
+  public void tearDown() {
+    setSystemProperty(PasswordRecoveryServiceImpl.CONFIGURED_DOMAIN_URL_KEY, previousDomain);
+    setSystemProperty(PropertyManager.DEVELOPING, previousDevelopping);
+    PasswordRecoveryServiceImpl.log = previousLog;
+  }
+
   @Before
   public void setUp() {
-    InitParams initParams = new InitParams();
-    ValueParam connector = new ValueParam();
-    connector.setName("changePasswordConnector");
-    connector.setValue("DefaultChangePasswordConnector");
-    initParams.addParameter(connector);
-    passwordRecoveryService = new PasswordRecoveryServiceImpl(initParams,
-                                                              organizationService,
-                                                              mailService,
-                                                              bundleService,
-                                                              remindPasswordTokenService,
-                                                              onboardingTokenService,
-                                                              cookieTokenService,
-                                                              webAppController,
-                                                              brandingService);
+    previousDomain = System.getProperty(PasswordRecoveryServiceImpl.CONFIGURED_DOMAIN_URL_KEY);
+    previousDevelopping = System.getProperty(PropertyManager.DEVELOPING);
+    previousLog = PasswordRecoveryServiceImpl.log;
+    passwordRecoveryService = newPasswordRecoveryService();
     bundle = new ResourceBundle() {
       private final Map<String, String> labels = Map.of("onboarding.email.validity.days",
                                                         "{0} days",
@@ -601,6 +614,152 @@ public class PasswordRecoveryServiceImplTest {
     user.setEmail("jane@example.com");
     user.setCreatedDate(new Date());
     return user;
+  }
+
+  @Test
+  public void testRecoverPasswordEmailLinkStartsWithTheConfiguredAddress() throws Exception {
+    assertRecoverLinkStartsWith("https://platform.example", "https://platform.example");
+  }
+
+  @Test
+  public void testRecoverPasswordEmailLinkHasNoDoubleSlash() throws Exception {
+    assertRecoverLinkStartsWith("  https://platform.example:8443/intranet/ ", "https://platform.example:8443/intranet");
+  }
+
+  @Test
+  public void testRecoverPasswordEmailLinkUsesTheDefaultAddressWhenNoneIsConfigured() throws Exception {
+    assertRecoverLinkStartsWith("   ", "http://localhost:8080");
+    assertRecoverLinkStartsWith(null, "http://localhost:8080");
+  }
+
+  @Test
+  public void testWarnsWhenTheAddressIsNotConfigured() {
+    setSystemProperty(PropertyManager.DEVELOPING, "false");
+    for (String value : new String[] { null, "  ", "http://localhost:8080", "http://localhost:8080/" }) {
+      setSystemProperty(PasswordRecoveryServiceImpl.CONFIGURED_DOMAIN_URL_KEY, value);
+      Log logger = mock(Log.class);
+      PasswordRecoveryServiceImpl.log = logger;
+
+      newPasswordRecoveryService();
+
+      verify(logger).warn(argThat((String message) -> message.contains("exo.base.url") && message.contains("links of the mails")),
+                          eq("http://localhost:8080"));
+    }
+  }
+
+  @Test
+  public void testWarnsWhenTheAddressIsNotAFullOne() {
+    setSystemProperty(PropertyManager.DEVELOPING, "false");
+    setSystemProperty(PasswordRecoveryServiceImpl.CONFIGURED_DOMAIN_URL_KEY, "intranet.mycompany.com");
+    Log logger = mock(Log.class);
+    PasswordRecoveryServiceImpl.log = logger;
+
+    newPasswordRecoveryService();
+
+    verify(logger).warn(argThat((String message) -> message.contains("exo.base.url") && message.contains("not a full address")),
+                        eq("intranet.mycompany.com"));
+  }
+
+  @Test
+  public void testDoesNotWarnWhenTheAddressIsConfigured() {
+    setSystemProperty(PropertyManager.DEVELOPING, "false");
+    Log logger = mock(Log.class);
+    PasswordRecoveryServiceImpl.log = logger;
+
+    for (String value : new String[] { "https://platform.example", "http://platform.example", "HTTPS://platform.example" }) {
+      setSystemProperty(PasswordRecoveryServiceImpl.CONFIGURED_DOMAIN_URL_KEY, value);
+      newPasswordRecoveryService();
+    }
+
+    verifyNoInteractions(logger);
+  }
+
+  @Test
+  public void testDoesNotWarnInDevelopmentMode() {
+    setSystemProperty(PropertyManager.DEVELOPING, "true");
+    Log logger = mock(Log.class);
+    PasswordRecoveryServiceImpl.log = logger;
+
+    for (String value : new String[] { null, "intranet.mycompany.com" }) {
+      setSystemProperty(PasswordRecoveryServiceImpl.CONFIGURED_DOMAIN_URL_KEY, value);
+      newPasswordRecoveryService();
+    }
+
+    verifyNoInteractions(logger);
+  }
+
+  private void assertRecoverLinkStartsWith(String configuredAddress, String expectedAddress) throws Exception {
+    setSystemProperty(PasswordRecoveryServiceImpl.CONFIGURED_DOMAIN_URL_KEY, configuredAddress);
+    ResourceBundle withSubject = new ResourceBundle() {
+      {
+        setParent(bundle);
+      }
+
+      @Override
+      protected Object handleGetObject(String key) {
+        return "gatein.forgotPassword.email.subject".equals(key) ? "Reset your password" : null;
+      }
+
+      @Override
+      public Enumeration<String> getKeys() {
+        return bundle.getKeys();
+      }
+    };
+    when(bundleService.getResourceBundle(any(String[].class), any(Locale.class))).thenReturn(withSubject);
+    when(remindPasswordTokenService.createToken("jdoe", CookieTokenService.FORGOT_PASSWORD_TOKEN)).thenReturn("rec.tok");
+    HttpServletRequest request = mock(HttpServletRequest.class);
+    lenient().when(request.getScheme()).thenReturn("http");
+    lenient().when(request.getServerName()).thenReturn("other.example");
+    lenient().when(request.getServerPort()).thenReturn(8081);
+    ServletContext servletContext = mock(ServletContext.class);
+    when(request.getServletContext()).thenReturn(servletContext);
+    ServletContext portalContext = mock(ServletContext.class);
+    when(portalContext.getContextPath()).thenReturn("/portal");
+    PortalContainer container = mock(PortalContainer.class);
+    when(container.getPortalContext()).thenReturn(portalContext);
+    clearInvocations(mailService);
+
+    try (MockedStatic<MailUtils> mailUtils = Mockito.mockStatic(MailUtils.class);
+        MockedStatic<PortalContainer> portal = Mockito.mockStatic(PortalContainer.class)) {
+      mailUtils.when(MailUtils::getSenderName).thenReturn("Acme");
+      mailUtils.when(MailUtils::getSenderEmail).thenReturn("noreply@acme.example");
+      portal.when(() -> PortalContainer.getCurrentInstance(servletContext)).thenReturn(container);
+
+      assertTrue(passwordRecoveryService.sendRecoverPasswordEmail(user(), Locale.ENGLISH, request));
+    }
+
+    ArgumentCaptor<Message> sent = ArgumentCaptor.forClass(Message.class);
+    verify(mailService).sendMessage(sent.capture());
+    String body = sent.getValue().getBody();
+    assertTrue(body, body.contains("href=\"" + expectedAddress + "/portal/forgot-password?token=rec.tok&amp;lang=en\""));
+    assertFalse(body, body.contains("other.example"));
+  }
+
+  private PasswordRecoveryServiceImpl newPasswordRecoveryService() {
+    InitParams initParams = new InitParams();
+    ValueParam connector = new ValueParam();
+    connector.setName("changePasswordConnector");
+    connector.setValue("DefaultChangePasswordConnector");
+    initParams.addParameter(connector);
+    return new PasswordRecoveryServiceImpl(initParams,
+                                           organizationService,
+                                           mailService,
+                                           bundleService,
+                                           remindPasswordTokenService,
+                                           onboardingTokenService,
+                                           cookieTokenService,
+                                           webAppController,
+                                           brandingService);
+  }
+
+  private static void setSystemProperty(String name, String value) {
+    if (value == null) {
+      System.clearProperty(name);
+    } else {
+      System.setProperty(name, value);
+    }
+    // the property manager caches the values it has read
+    PropertyManager.refresh();
   }
 
   private static int countOf(String text, String part) {
