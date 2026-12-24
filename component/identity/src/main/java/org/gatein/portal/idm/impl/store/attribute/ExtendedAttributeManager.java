@@ -25,16 +25,20 @@ import org.exoplatform.container.RootContainer;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 import org.exoplatform.services.organization.idm.PicketLinkIDMService;
-import org.picketlink.idm.api.Attribute;
+import org.gatein.portal.idm.impl.credential.HashRefusedException;
+import org.gatein.portal.idm.impl.credential.HashedPasswordCredential;
+import org.gatein.portal.idm.impl.credential.TwoStepCredentialEncoder;
 import org.picketlink.idm.api.CredentialEncoder;
 import org.picketlink.idm.api.User;
 import org.picketlink.idm.common.exception.IdentityException;
-import org.picketlink.idm.impl.api.PasswordCredential;
 import org.picketlink.idm.impl.api.session.IdentitySessionImpl;
 import org.picketlink.idm.impl.api.session.managers.AttributesManagerImpl;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 public class ExtendedAttributeManager extends AttributesManagerImpl {
 
@@ -43,9 +47,6 @@ public class ExtendedAttributeManager extends AttributesManagerImpl {
   public static final String          OLD_PASSWORD_SALT_USER_ATTRIBUTE = "passwordSalt";
 
   public static final String          PASSWORD_SALT_USER_ATTRIBUTE     = "passwordSalt128";
-
-  private static final String         DEFAULT_ENCODER                  =
-                                                      "org.exoplatform.web.security.hash.Argon2IdPasswordEncoder";
 
   private static final String         OLD_ENCODER_CLASS_PROPERTY       = "oldCredentialEncoder.class";
 
@@ -57,48 +58,100 @@ public class ExtendedAttributeManager extends AttributesManagerImpl {
 
   @Override
   public boolean validatePassword(User user, String password) throws IdentityException {
-    Attribute salt = getAttribute(user.getKey(), PASSWORD_SALT_USER_ATTRIBUTE);
-
-    if (!getCredentialEncoder().getClass().getName().equals(DEFAULT_ENCODER)) {
-      return super.validatePassword(user, password);
-    }
-
-    if (salt != null) {
-      // Case of hash updated during authentication phase
-      // Case of password has been updated by upgradePlugin, and user was not
-      // connected since
-      // passwordHash was created like this passwordHash =
-      // newEncoder(oldEncoder(password))
-      if (super.validatePassword(user, password)) {
-        return true;
-      } else {
-        return validateAndUpdateHash(getCredentialEncoder(),
-                                     user,
-                                     (String) new PasswordCredential(password,
-                                                                     getOldCredentialEncoder(),
-                                                                     user.getKey()).getEncodedValue(),
-                                     password);
-      }
-    } else {
-      // user didn't reconnect after new passwordEncoder modification,
-      // but upgrade plugin was not executed for him, his passwordHash is still
-      // oldEncoder(password)
-      // includes case of old encoder (such as MD5) which doesn't use a salt
-      return validateAndUpdateHash(getOldCredentialEncoder(), user, password, password);
-    }
+    return validatePassword(user, password, () -> {});
   }
 
-  private boolean validateAndUpdateHash(CredentialEncoder credentialEncoder,
-                                        User user,
-                                        String password, String newPassword) throws IdentityException {
-    if (getRepository().validateCredential(getInvocationContext(),
-                                           createIdentityObject(user),
-                                           new PasswordCredential(password, credentialEncoder, user.getKey()))) {
-      removeAttributes(user.getKey(), new String[] { OLD_PASSWORD_SALT_USER_ATTRIBUTE });
-      updatePassword(user, newPassword);
+  /**
+   * Checks a password, without using the identity store while the default
+   * encoder hashes. A right password whose stored hash comes from the old
+   * encoder is hashed again with the default one.
+   *
+   * @param user account to check
+   * @param password password to check
+   * @param beforeHashing action run before each hash of the default encoder. It
+   *          may end the current identity transaction, what follows the hash
+   *          being read and written in a new one
+   * @return true when the password is the one of the account
+   * @throws IdentityException when the identity store can't be read or written
+   */
+  public boolean validatePassword(User user, String password, Runnable beforeHashing) throws IdentityException {
+    if (password == null || !(getCredentialEncoder() instanceof TwoStepCredentialEncoder encoder)) {
+      return super.validatePassword(user, password);
+    }
+    String username = user.getKey();
+    if (getAttribute(username, PASSWORD_SALT_USER_ATTRIBUTE) == null) {
+      // The user did not sign in since the default encoder replaced the old one:
+      // the stored hash is oldEncoder(password)
+      return validateOldPassword(user, password, encoder, beforeHashing);
+    }
+    HashedPasswordCredential credential = hash(encoder, username, password, beforeHashing, salt -> {});
+    if (matchesStoredHash(user, credential)) {
       return true;
     }
-    return false;
+    // The upgrade plugin hashed the old hash of a user who did not sign in since:
+    // the stored hash is newEncoder(oldEncoder(password))
+    HashedPasswordCredential oldCredential = hash(encoder,
+                                                  username,
+                                                  (String) encodeWithOldEncoder(username, password).getEncodedValue(),
+                                                  beforeHashing,
+                                                  salt -> {});
+    if (matchesStoredHash(user, oldCredential)) {
+      replaceCredential(user, credential);
+      return true;
+    }
+    // Another sign-in may have replaced the old hash since the first comparison
+    return matchesStoredHash(user, credential);
+  }
+
+  private boolean validateOldPassword(User user,
+                                      String password,
+                                      TwoStepCredentialEncoder encoder,
+                                      Runnable beforeHashing) throws IdentityException {
+    String username = user.getKey();
+    HashedPasswordCredential oldCredential = encodeWithOldEncoder(username, password);
+    if (!matchesStoredHash(user, oldCredential)) {
+      return false;
+    }
+    AtomicReference<String> newSalt = new AtomicReference<>();
+    HashedPasswordCredential newCredential;
+    try {
+      newCredential = hash(encoder, username, password, beforeHashing, newSalt::set);
+    } catch (HashRefusedException e) {
+      // The password is the right one, a next sign-in replaces its hash
+      return true;
+    }
+    // What another sign-in or a password change stored during the hash is kept
+    if (matchesStoredHash(user, oldCredential) && getAttribute(username, PASSWORD_SALT_USER_ATTRIBUTE) == null) {
+      addAttribute(user, PASSWORD_SALT_USER_ATTRIBUTE, newSalt.get());
+      replaceCredential(user, newCredential);
+    }
+    return true;
+  }
+
+  private void replaceCredential(User user, HashedPasswordCredential credential) throws IdentityException {
+    removeAttributes(user.getKey(), new String[] { OLD_PASSWORD_SALT_USER_ATTRIBUTE });
+    preCredentialUpdate(user, credential);
+    getRepository().updateCredential(getInvocationContext(), createIdentityObject(user), credential);
+    postCredentialUpdate(user, credential);
+  }
+
+  private boolean matchesStoredHash(User user, HashedPasswordCredential credential) throws IdentityException {
+    return getRepository().validateCredential(getInvocationContext(), createIdentityObject(user), credential);
+  }
+
+  private HashedPasswordCredential hash(TwoStepCredentialEncoder encoder,
+                                        String username,
+                                        String password,
+                                        Runnable beforeHashing,
+                                        Consumer<String> newSalt) {
+    Supplier<String> hash = encoder.prepareEncoding(username, password, newSalt);
+    beforeHashing.run();
+    return new HashedPasswordCredential(password, username, hash.get());
+  }
+
+  private HashedPasswordCredential encodeWithOldEncoder(String username, String password) {
+    String hash = getOldCredentialEncoder().encodeCredential(username, password);
+    return new HashedPasswordCredential(password, username, hash);
   }
 
   private CredentialEncoder getOldCredentialEncoder() {
