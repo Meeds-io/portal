@@ -44,6 +44,7 @@ import io.meeds.portal.security.service.SessionRevocationService;
 
 import org.exoplatform.commons.utils.I18N;
 import org.exoplatform.commons.utils.MailUtils;
+import org.exoplatform.commons.utils.PropertyManager;
 import org.exoplatform.container.ExoContainerContext;
 import org.exoplatform.container.PortalContainer;
 import org.exoplatform.container.component.RequestLifeCycle;
@@ -75,6 +76,9 @@ public class PasswordRecoveryServiceImpl implements PasswordRecoveryService {
 
   /** The gap below which a sign-in is the one account creation records */
   private static final long                    CREATION_SIGN_IN_MARGIN          = 1000L;
+
+  /** The address of a platform whose own one is not configured */
+  private static final String                  DEFAULT_DOMAIN_URL               = "http://localhost:8080";
 
   public static final String                   AUTHENTICATION_ATTEMPTS          = "authenticationAttempts";
 
@@ -130,7 +134,7 @@ public class PasswordRecoveryServiceImpl implements PasswordRecoveryService {
     this.brandingService = brandingService;
     this.changePasswordConnectorMap = new HashMap<>();
     this.changePasswordConnectorName = initParams.getValueParam("changePasswordConnector").getValue();
-
+    warnAboutConfiguredDomain();
   }
 
   @Override
@@ -621,11 +625,7 @@ public class PasswordRecoveryServiceImpl implements PasswordRecoveryService {
 
     String tokenId = remindPasswordTokenService.createToken(user.getUserName(), FORGOT_PASSWORD_TOKEN);
 
-    StringBuilder url = new StringBuilder();
-    url.append(req.getScheme()).append("://").append(req.getServerName());
-    if (req.getServerPort() != 80 && req.getServerPort() != 443) {
-      url.append(':').append(req.getServerPort());
-    }
+    StringBuilder url = new StringBuilder(getConfiguredDomain());
     url.append(container.getPortalContext().getContextPath());
     url.append(getPasswordRecoverURL(tokenId, I18N.toTagIdentifier(locale)));
 
@@ -653,6 +653,33 @@ public class PasswordRecoveryServiceImpl implements PasswordRecoveryService {
     }
 
     return true;
+  }
+
+  /**
+   * Warns, outside development mode, when the links of the mails use the default
+   * address, or when the configured one does not start with http:// or https://
+   */
+  private void warnAboutConfiguredDomain() {
+    if (PropertyManager.isDevelopping()) {
+      return;
+    }
+    String domain = getConfiguredDomain();
+    if (DEFAULT_DOMAIN_URL.equals(domain)) {
+      log.warn("The links of the mails use {}, as the property exo.base.url is not set to the platform's address. "
+          + "Set it to the address the users reach the platform at.", DEFAULT_DOMAIN_URL);
+    } else if (!domain.matches("(?i)https?://.*")) {
+      log.warn("The property exo.base.url is set to {}, which is not a full address. "
+          + "Start it with http:// or https://, else the password recovery, account and invitation mails are not sent.", domain);
+    }
+  }
+
+  /**
+   * @return the configured address of the platform, which the links of the
+   *         mails start with, without a trailing slash
+   */
+  private String getConfiguredDomain() {
+    String domain = StringUtils.stripEnd(StringUtils.trimToEmpty(PropertyManager.getProperty(CONFIGURED_DOMAIN_URL_KEY)), "/");
+    return domain.isEmpty() ? DEFAULT_DOMAIN_URL : domain;
   }
 
   private Locale getLocaleOfUser(String username, Locale defLocale) {
