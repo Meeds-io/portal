@@ -24,6 +24,11 @@
   import org.exoplatform.portal.mop.SiteKey;
   import org.exoplatform.portal.config.UserPortalConfigService;
 
+  // A value as a script string literal, quotes included; a missing one as an empty string
+  def toScriptString = { value ->
+    org.json.JSONObject.quote(value == null ? "" : value.toString()).replace("<", "\\u003c")
+  };
+
   def rcontext = _ctx.getRequestContext() ;
   def session = rcontext.getRequest().getSession();
   def userName = rcontext.getRemoteUser();
@@ -211,24 +216,24 @@
    <script type="text/javascript" id="portalHeadScripts">
      eXo.env.portal.context = "<%=docBase%>";
      eXo.env.portal.accessMode = "<%= rcontext.getAccessPath() == 0 ? "public" : "private" %>";
-     eXo.env.portal.homeLink = <%=org.json.JSONObject.quote(String.valueOf(userHomeLink))%>;
+     eXo.env.portal.homeLink = <%=toScriptString(String.valueOf(userHomeLink))%>;
      eXo.env.portal.containerName = "<%=PortalContainer.getInstance().getName()%>";
-     eXo.env.portal.userName='<%= userName == null ? "" : userName %>';
+     eXo.env.portal.userName = <%=toScriptString(userName)%>;
      eXo.env.portal.language='<%= language %>';
      eXo.env.portal.defaultLanguage='<%= defaultLocaleTag %>';
      eXo.env.portal.orientation='<%= orientation == Orientation.RT ? "rtl" : "ltr" %>';
      eXo.env.portal.selectedNodeId = '<%= selectedNodeId %>';
-     eXo.env.portal.selectedNodeUri = '<%= selectedNodeUri %>';
-     eXo.env.portal.siteKeyName = '<%=siteName%>';
+     eXo.env.portal.selectedNodeUri = <%=toScriptString(selectedNodeUri)%>;
+     eXo.env.portal.siteKeyName = <%=toScriptString(siteName)%>;
      eXo.env.portal.siteKeyType = '<%=siteType%>';
-     eXo.env.portal.previousURI = '<%= previousURI == null ? "" : previousURI %>';
+     eXo.env.portal.previousURI = <%=toScriptString(previousURI)%>;
      eXo.env.portal.rest = '<%= PortalContainer.getCurrentRestContextName() %>';
      eXo.env.portal.csrfToken = "<%=CSRFTokenUtil.getToken(rcontext.getRequest())%>";
      eXo.env.portal.productName = "<%=productName%>";
      eXo.env.portal.productLink = "<%=productLink%>";
-     eXo.env.portal.defaultPath = <%=org.json.JSONObject.quote(String.valueOf(defaultPath))%>;
+     eXo.env.portal.defaultPath = <%=toScriptString(String.valueOf(defaultPath))%>;
      eXo.env.portal.siteId = '<%=siteId%>';
-     eXo.env.portal.siteLabel = '<%=rcontext.getSiteLabel() == null ? "" : rcontext.getSiteLabel().replaceAll("'", "\\\\'")%>';
+     eXo.env.portal.siteLabel = <%=toScriptString(rcontext.getSiteLabel())%>;
      eXo.env.server.context = "<%=docBase%>";
      eXo.env.server.portalBaseURL = "<%=uicomponent.getBaseURL()%>";
      eXo.env.server.portalURLTemplate = "<%=uicomponent.getPortalURLTemplate()%>";
