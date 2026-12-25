@@ -83,6 +83,14 @@
     // Platform-wide "Fix Position when Scrolling" default of the Topbar (Branding and Theme), consumed by the skin
     bodyClasses += " topbar-sticky";
   }
+  // A Topbar colour of the theme in use that is not fully opaque, per version: the skin then paints the site
+  // background under the shared Topbar (platform-ui globalLayout.less)
+  if (brandingService.isTopBarTransparent(false)) {
+    bodyClasses += " topbar-transparent-light";
+  }
+  if (brandingService.isTopBarTransparent(true)) {
+    bodyClasses += " topbar-transparent-dark";
+  }
   if (StringUtils.isBlank(brandingService.getPageBackgroundColor()) || brandingService.isDefaultPageBackgroundColor()) {
     // No page background color, or the Branding and Theme default: the login related pages show white in light (social SidebarLogin skin)
     bodyClasses += " default-page-background-color";
