@@ -161,6 +161,29 @@ public class CacheSettingTest extends BaseTestCase {
     settingService.remove(Context.GLOBAL, Scope.GLOBAL, "absentThrow");
   }
 
+  /**
+   * The absent value that a read cached before the key was stored is evicted
+   * by the save, so that this node's next read answers the stored value, and by
+   * a refused call too: the value stored then is another one's.
+   */
+  public void testSetIfAbsentEvictsTheAbsentValueHeldByTheCache() {
+    SettingKey key = new SettingKey(Context.GLOBAL, Scope.GLOBAL, "storedOnce");
+    assertNull(settingService.getOrThrow(Context.GLOBAL, Scope.GLOBAL, "storedOnce"));
+    assertSame(NullSettingValue.getInstance(), settingCache.get(key));
+
+    assertTrue(settingService.setIfAbsent(Context.GLOBAL, Scope.GLOBAL, "storedOnce", SettingValue.create("first")));
+
+    assertNull(settingCache.get(key));
+    assertEquals("first", settingService.getOrThrow(Context.GLOBAL, Scope.GLOBAL, "storedOnce").getValue());
+
+    settingCache.put(key, NullSettingValue.getInstance());
+    assertFalse(settingService.setIfAbsent(Context.GLOBAL, Scope.GLOBAL, "storedOnce", SettingValue.create("second")));
+
+    assertNull(settingCache.get(key));
+    assertEquals("first", settingService.getOrThrow(Context.GLOBAL, Scope.GLOBAL, "storedOnce").getValue());
+    settingService.remove(Context.GLOBAL, Scope.GLOBAL, "storedOnce");
+  }
+
   public void testGetFromStoreIgnoresAnAbsentValueHeldByTheCache() {
     SettingKey key = new SettingKey(Context.GLOBAL, Scope.GLOBAL, "storedKey");
     settingService.set(Context.GLOBAL, Scope.GLOBAL, "storedKey", SettingValue.create("stored"));

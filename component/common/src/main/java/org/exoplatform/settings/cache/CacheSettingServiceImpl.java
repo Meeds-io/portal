@@ -110,6 +110,26 @@ public class CacheSettingServiceImpl implements SettingService {
   }
 
   /**
+   * Saves the value in the database only when none is stored, whichever node
+   * stores it, then evicts the key from the cache so that the next read loads
+   * the stored value, whether it is this call's or another one's.
+   *
+   * @param context context with which the specified value is to be associated
+   * @param scope scope with which the specified value is to be associated
+   * @param key key with which the specified value is to be associated
+   * @param value value to be associated with the specified key.
+   * @return true when this call saved the value, false when a value was
+   *         already stored
+   * @LevelAPI Experimental
+   */
+  @Override
+  public boolean setIfAbsent(Context context, Scope scope, String key, SettingValue<?> value) {
+    boolean saved = service.setIfAbsent(context, scope, key, value);
+    evict(new SettingKey(context, scope, key));
+    return saved;
+  }
+
+  /**
    * Get setting value associated with composite key(context, scope, key) This
    * service will search in the cache first and then in the database.
    * 
