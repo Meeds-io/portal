@@ -19,10 +19,14 @@
 package org.exoplatform.jpa.settings.impl;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
 
 import java.util.ArrayList;
@@ -54,8 +58,11 @@ import org.exoplatform.component.test.ConfiguredBy;
 import org.exoplatform.component.test.ContainerScope;
 import org.exoplatform.container.ExoContainerContext;
 import org.exoplatform.jpa.BaseTest;
+import org.exoplatform.services.cache.CacheService;
+import org.exoplatform.services.cache.concurrent.ConcurrentFIFOExoCache;
 import org.exoplatform.services.security.ConversationState;
 import org.exoplatform.services.security.Identity;
+import org.exoplatform.settings.cache.CacheSettingServiceImpl;
 import org.exoplatform.settings.jpa.JPASettingServiceImpl;
 import org.exoplatform.settings.jpa.SettingContextDAO;
 import org.exoplatform.settings.jpa.SettingScopeDAO;
@@ -482,6 +489,311 @@ public class JPASettingServiceImplTest extends BaseTest {
     }
 
     assertNull(settingService.get(Context.GLOBAL, Scope.GLOBAL, "once"));
+  }
+
+  public void testReplaceStoresOnlyOverTheExpectedValue() {
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "key", SettingValue.create("first"));
+
+    assertTrue(replace(settingService, "key", "first", "second"));
+    assertFalse(replace(settingService, "key", "first", "third"));
+
+    assertEquals("second", stored("key"));
+  }
+
+  /**
+   * A key with no value is stored by setIfAbsent only, never by a replacement.
+   */
+  public void testReplaceStoresNothingForAKeyWithNoValue() {
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "other", SettingValue.create("first"));
+
+    assertFalse(replace(settingService, "absent", "first", "second"));
+    assertFalse(replace(settingService, "absent", "", "second"));
+
+    assertNull(settingService.get(Context.GLOBAL, Scope.GLOBAL, "absent"));
+    assertEquals("first", stored("other"));
+  }
+
+  public void testReplaceTakesAnEmptyStoredValue() {
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "key", SettingValue.create(""));
+
+    assertTrue(replace(settingService, "key", "", "mine"));
+
+    assertEquals("mine", stored("key"));
+  }
+
+  /**
+   * A row that holds no value reads as an empty text, like one that holds an
+   * empty one, and unlike a key with no row. No conditional write stores over
+   * it.
+   */
+  public void testARowWithNoValueReadsAsAnEmptyText() {
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "noValue", SettingValue.create("first"));
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "emptyValue", SettingValue.create(""));
+    removeStoredValue("noValue");
+    CacheSettingServiceImpl node = cachedSettingService();
+
+    for (String key : new String[] { "noValue", "emptyValue" }) {
+      assertEquals("", stored(key));
+      assertEquals("", node.get(Context.GLOBAL, Scope.GLOBAL, key).getValue());
+      assertEquals("", node.getFromStore(Context.GLOBAL, Scope.GLOBAL, key).getValue());
+    }
+    assertNull(settingService.get(Context.GLOBAL, Scope.GLOBAL, "noRow"));
+    assertNull(node.get(Context.GLOBAL, Scope.GLOBAL, "noRow"));
+    assertNull(node.getFromStore(Context.GLOBAL, Scope.GLOBAL, "noRow"));
+
+    assertFalse(replace(settingService, "noValue", "", "second"));
+    assertFalse(settingService.setIfAbsent(Context.GLOBAL, Scope.GLOBAL, "noValue", SettingValue.create("second")));
+    assertEquals("", stored("noValue"));
+  }
+
+  /**
+   * A database may compare text ignoring the case: a stored value that
+   * differs by its case only is not the expected one.
+   */
+  @SuppressWarnings({ "unchecked", "rawtypes" })
+  public void testReplaceComparesTheStoredTextCaseSensitively() {
+    SettingsEntity storedSetting = new SettingsEntity().setValue("Value");
+    SettingsDAO ignoringCaseDao = mock(SettingsDAO.class);
+    when(ignoringCaseDao.getSettingByContextAndScopeAndKey(nullable(String.class),
+                                                           nullable(String.class),
+                                                           nullable(String.class),
+                                                           nullable(String.class),
+                                                           nullable(String.class))).thenReturn(storedSetting);
+    when(ignoringCaseDao.reload(storedSetting)).thenReturn(storedSetting);
+    when(ignoringCaseDao.replaceValue(any(SettingsEntity.class), anyString(), anyString())).thenReturn(true);
+    JPASettingServiceImpl service = new JPASettingServiceImpl(ignoringCaseDao,
+                                                               contextDAO,
+                                                               scopeDAO,
+                                                               (EventManagerImpl) getService(EventManager.class),
+                                                               null);
+
+    assertFalse(replace(service, "key", "value", "other"));
+    verify(ignoringCaseDao, never()).replaceValue(any(SettingsEntity.class), anyString(), anyString());
+    assertTrue(replace(service, "key", "Value", "other"));
+  }
+
+  /**
+   * Both calls read the stored value before either of them writes: one update
+   * of the row only applies.
+   */
+  @SuppressWarnings({ "unchecked", "rawtypes" })
+  public void testReplaceStoresOneOfTwoConcurrentCallsExpectingTheSameValue() throws Exception {
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "key", SettingValue.create("first"));
+    CyclicBarrier meeting = new CyclicBarrier(2);
+    SettingsDAO racingDao = mock(SettingsDAO.class, withSettings().defaultAnswer(AdditionalAnswers.delegatesTo(settingsDAO)));
+    doAnswer(i -> {
+      SettingsEntity found = settingsDAO.reload(i.getArgument(0));
+      meeting.await(10, TimeUnit.SECONDS);
+      return found;
+    }).when(racingDao).reload(any(SettingsEntity.class));
+    JPASettingServiceImpl racingService = new JPASettingServiceImpl(racingDao,
+                                                                     contextDAO,
+                                                                     scopeDAO,
+                                                                     (EventManagerImpl) getService(EventManager.class),
+                                                                     null);
+    ExecutorService executor = Executors.newFixedThreadPool(2);
+    try {
+      List<Future<Boolean>> results = new ArrayList<>();
+      for (String value : new String[] { "a", "b" }) {
+        Callable<Boolean> call = () -> {
+          ExoContainerContext.setCurrentContainer(getContainer());
+          return replace(racingService, "key", "first", value);
+        };
+        results.add(executor.submit(call));
+      }
+      boolean first = results.get(0).get(30, TimeUnit.SECONDS);
+      boolean second = results.get(1).get(30, TimeUnit.SECONDS);
+
+      assertTrue(first ^ second);
+      assertEquals(first ? "a" : "b", stored("key"));
+    } finally {
+      executor.shutdownNow();
+    }
+  }
+
+  /**
+   * A request that holds the setting, as it stored it, reads the value that
+   * another node stored since, and fills the cache of its node with that value.
+   */
+  public void testAReadAnswersWhatIsStoredRatherThanWhatTheRequestHolds() throws Exception {
+    CacheSettingServiceImpl node = cachedSettingService();
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "key", SettingValue.create("first"));
+    assertEquals("first", stored("key"));
+    storeFromAnotherNode("key", "second");
+
+    assertEquals("second", stored("key"));
+    assertEquals("second", node.get(Context.GLOBAL, Scope.GLOBAL, "key").getValue());
+  }
+
+  /**
+   * The same for a setting of a named scope.
+   */
+  public void testAReadOfANamedScopeAnswersWhatIsStoredRatherThanWhatTheRequestHolds() throws Exception {
+    Scope scope = Scope.APPLICATION.id("named");
+    settingService.set(Context.GLOBAL, scope, "key", SettingValue.create("first"));
+    storeFromAnotherNode(scope, "key", "second");
+
+    assertEquals("second", settingService.get(Context.GLOBAL, scope, "key").getValue());
+    assertNull(settingService.get(Context.GLOBAL, Scope.APPLICATION.id("other"), "key"));
+  }
+
+  /**
+   * A transaction reads the value it has stored and not committed yet.
+   */
+  public void testATransactionReadsTheValueItHasNotCommittedYet() {
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "key", SettingValue.create("first"));
+    EntityManager entityManager = getService(EntityManagerService.class).getEntityManager();
+    entityManager.getTransaction().begin();
+    try {
+      settingService.set(Context.GLOBAL, Scope.GLOBAL, "key", SettingValue.create("second"));
+
+      assertEquals("second", stored("key"));
+    } finally {
+      entityManager.getTransaction().rollback();
+    }
+
+    assertEquals("first", stored("key"));
+  }
+
+  /**
+   * The request that read the setting before reads the new value after the
+   * replacement, and can store the former one again.
+   */
+  public void testReplaceIsSeenByTheNextReadOfTheRequest() {
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "key", SettingValue.create("first"));
+    assertEquals("first", stored("key"));
+
+    assertTrue(replace(settingService, "key", "first", "second"));
+
+    assertEquals("second", stored("key"));
+    assertEquals("second", settingService.getFromStore(Context.GLOBAL, Scope.GLOBAL, "key").getValue());
+
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "key", SettingValue.create("first"));
+    assertEquals("first", stored("key"));
+  }
+
+  /**
+   * A value that another node stored after this request read the setting is
+   * the one that the replacement compares.
+   */
+  public void testReplaceComparesWhatIsStoredRatherThanWhatTheRequestRead() throws Exception {
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "key", SettingValue.create("first"));
+    assertEquals("first", stored("key"));
+    storeFromAnotherNode("key", "second");
+
+    assertTrue(replace(settingService, "key", "second", "third"));
+
+    assertEquals("third", stored("key"));
+  }
+
+  /**
+   * After a refused replacement, the request that read the former value reads
+   * the one that another node stored, and can store the former one again.
+   */
+  public void testRefusedReplaceIsFollowedByAReadOfWhatIsStored() throws Exception {
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "key", SettingValue.create("first"));
+    assertEquals("first", stored("key"));
+    storeFromAnotherNode("key", "second");
+
+    assertFalse(replace(settingService, "key", "first", "third"));
+
+    assertEquals("second", settingService.getFromStore(Context.GLOBAL, Scope.GLOBAL, "key").getValue());
+    assertEquals("second", stored("key"));
+
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "key", SettingValue.create("first"));
+    assertEquals("first", stored("key"));
+  }
+
+  public void testReplaceFailsInsideAnActiveTransaction() {
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "key", SettingValue.create("first"));
+    EntityManager entityManager = getService(EntityManagerService.class).getEntityManager();
+    entityManager.getTransaction().begin();
+    try {
+      replace(settingService, "key", "first", "second");
+      fail("A value can't be replaced inside an active transaction");
+    } catch (IllegalStateException e) {
+      // expected
+    } finally {
+      if (entityManager.getTransaction().isActive()) {
+        entityManager.getTransaction().rollback();
+      }
+    }
+
+    assertEquals("first", stored("key"));
+  }
+
+  /**
+   * Another node holds the former value in its cache, which it has not been told
+   * to drop: its replacement is decided by the store, is refused, and drops the
+   * cached value.
+   */
+  public void testReplaceDropsTheCachedValueOfTheCallingNodeWhetherItReplacesOrNot() {
+    CacheSettingServiceImpl node = cachedSettingService();
+    CacheSettingServiceImpl otherNode = cachedSettingService();
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "key", SettingValue.create("first"));
+    assertEquals("first", node.get(Context.GLOBAL, Scope.GLOBAL, "key").getValue());
+    assertEquals("first", otherNode.get(Context.GLOBAL, Scope.GLOBAL, "key").getValue());
+
+    assertTrue(node.replace(Context.GLOBAL,
+                            Scope.GLOBAL,
+                            "key",
+                            SettingValue.create("first"),
+                            SettingValue.create("second")));
+    assertEquals("second", node.get(Context.GLOBAL, Scope.GLOBAL, "key").getValue());
+    assertEquals("first", otherNode.get(Context.GLOBAL, Scope.GLOBAL, "key").getValue());
+
+    assertFalse(otherNode.replace(Context.GLOBAL,
+                                  Scope.GLOBAL,
+                                  "key",
+                                  SettingValue.create("first"),
+                                  SettingValue.create("third")));
+    assertEquals("second", otherNode.get(Context.GLOBAL, Scope.GLOBAL, "key").getValue());
+  }
+
+  private void storeFromAnotherNode(String key, String value) throws Exception {
+    storeFromAnotherNode(Scope.GLOBAL, key, value);
+  }
+
+  private void storeFromAnotherNode(Scope scope, String key, String value) throws Exception {
+    ExecutorService otherNode = Executors.newSingleThreadExecutor();
+    try {
+      otherNode.submit(() -> {
+        ExoContainerContext.setCurrentContainer(getContainer());
+        settingService.set(Context.GLOBAL, scope, key, SettingValue.create(value));
+      }).get(30, TimeUnit.SECONDS);
+    } finally {
+      otherNode.shutdownNow();
+    }
+  }
+
+  private void removeStoredValue(String key) {
+    EntityManager entityManager = getService(EntityManagerService.class).getEntityManager();
+    entityManager.getTransaction().begin();
+    try {
+      assertEquals(1,
+                   entityManager.createNativeQuery("UPDATE STG_SETTINGS SET VALUE = NULL WHERE NAME = :name")
+                                .setParameter("name", key)
+                                .executeUpdate());
+      entityManager.getTransaction().commit();
+    } finally {
+      if (entityManager.getTransaction().isActive()) {
+        entityManager.getTransaction().rollback();
+      }
+    }
+  }
+
+  private CacheSettingServiceImpl cachedSettingService() {
+    CacheService cacheService = mock(CacheService.class);
+    when(cacheService.getCacheInstance(anyString())).thenReturn(new ConcurrentFIFOExoCache<>("commons.SettingService", 10));
+    return new CacheSettingServiceImpl(settingService, cacheService);
+  }
+
+  private boolean replace(JPASettingServiceImpl service, String key, String expected, String value) {
+    return service.replace(Context.GLOBAL, Scope.GLOBAL, key, SettingValue.create(expected), SettingValue.create(value));
+  }
+
+  private String stored(String key) {
+    return (String) settingService.get(Context.GLOBAL, Scope.GLOBAL, key).getValue();
   }
 
   private int countStoredByTwoConcurrentCalls(JPASettingServiceImpl service, String key) throws Exception {

@@ -25,10 +25,12 @@ import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 import org.exoplatform.settings.jpa.entity.SettingsEntity;
 
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.NoResultException;
 import jakarta.persistence.NonUniqueResultException;
 import jakarta.persistence.TypedQuery;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Created by exo on 3/8/17.
@@ -111,6 +113,59 @@ public class SettingsDAO extends GenericDAOJPAImpl<SettingsEntity, Long> impleme
                scopeName);
       return query.getResultList().get(0);
     }
+  }
+
+  @ExoTransactional
+  @Override
+  public SettingsEntity reload(SettingsEntity setting) {
+    EntityManager entityManager = getEntityManager();
+    entityManager.detach(setting);
+    return entityManager.find(SettingsEntity.class, setting.getId());
+  }
+
+  @ExoTransactional
+  @Override
+  public boolean replaceValue(SettingsEntity setting, String expectedValue, String value) {
+    EntityManager entityManager = getEntityManager();
+    boolean replaced = entityManager.createNamedQuery("SettingsEntity.replaceValue")
+                                    .setParameter("id", setting.getId())
+                                    .setParameter("expectedValue", expectedValue)
+                                    .setParameter("value", value)
+                                    .executeUpdate() == 1;
+    // The update leaves the entity as it was: the next read loads the row
+    entityManager.detach(setting);
+    return replaced;
+  }
+
+  @ExoTransactional
+  @Override
+  public List<String> getStoredValues(String contextType,
+                                      String contextName,
+                                      String scopeType,
+                                      String scopeName,
+                                      String key) {
+    TypedQuery<String> query;
+    if (StringUtils.isBlank(scopeName)) {
+      query = getEntityManager().createNamedQuery("SettingsEntity.getValueByContextAndScopeWithNullNameAndKey", String.class);
+    } else {
+      query = getEntityManager().createNamedQuery("SettingsEntity.getValueByContextAndScopeAndKey", String.class)
+                                .setParameter("scopeName", scopeName);
+    }
+    List<String> values = query.setParameter("settingName", key)
+                               .setParameter("contextType", contextType)
+                               .setParameter("contextName", contextName)
+                               .setParameter("scopeType", scopeType)
+                               .getResultList();
+    if (values.size() > 1) {
+      LOG.warn("Setting with name ={}, contextType = {}, contextName = {}, scopeType = {}, scopeName = {} is not unique",
+               key,
+               contextType,
+               contextName,
+               scopeType,
+               scopeName);
+    }
+    // A row with no value reads as an empty text, as the entity reads it
+    return values.stream().map(value -> Objects.toString(value, "")).toList();
   }
 
   @ExoTransactional

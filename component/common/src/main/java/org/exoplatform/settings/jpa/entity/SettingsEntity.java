@@ -59,6 +59,18 @@ import jakarta.persistence.Table;
         "AND s.context.name= :contextName " +
         "AND s.scope.name IS NULL " +
         "AND s.scope.type= :scopeType "),
+    @NamedQuery(name = "SettingsEntity.getValueByContextAndScopeAndKey", query = "SELECT s.value FROM SettingsEntity s " +
+        "WHERE s.name = :settingName " +
+        "AND s.context.type= :contextType " +
+        "AND s.context.name= :contextName " +
+        "AND s.scope.name= :scopeName " +
+        "AND s.scope.type= :scopeType "),
+    @NamedQuery(name = "SettingsEntity.getValueByContextAndScopeWithNullNameAndKey", query = "SELECT s.value FROM SettingsEntity s " +
+        "WHERE s.name = :settingName " +
+        "AND s.context.type= :contextType " +
+        "AND s.context.name= :contextName " +
+        "AND s.scope.name IS NULL " +
+        "AND s.scope.type= :scopeType "),
     @NamedQuery(name = "SettingsEntity.countSettingsByNameAndValueAndScope", query = "SELECT count(s.id) FROM SettingsEntity s " +
         "WHERE s.name = :settingName " +
         "AND s.value LIKE :settingValue " +
@@ -71,7 +83,10 @@ import jakarta.persistence.Table;
         "AND s.scope.type= :scopeType "),
     @NamedQuery(name = "SettingsEntity.getSettingsByContextByTypeAndName", query = "SELECT s FROM SettingsEntity s " +
         "WHERE s.context.type= :contextType " +
-        "AND s.context.name= :contextName ")
+        "AND s.context.name= :contextName "),
+    @NamedQuery(name = "SettingsEntity.replaceValue", query = "UPDATE SettingsEntity s SET s.value = :value " +
+        "WHERE s.id = :id " +
+        "AND s.value = :expectedValue")
 })
 public class SettingsEntity {
   @Id
