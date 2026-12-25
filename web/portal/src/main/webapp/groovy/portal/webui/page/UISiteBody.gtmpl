@@ -1,5 +1,5 @@
 <%
-  String siteClass = uicomponent.getSiteClass();
+  String siteClass = org.exoplatform.commons.utils.HTMLEntityEncoder.getInstance().encodeHTMLAttribute(uicomponent.getSiteClass());
 %>
 <div class="UISiteBody $siteClass" id="UISiteBody" tabindex="-1">
 	<div class="UIComponent UIComponentBlock">

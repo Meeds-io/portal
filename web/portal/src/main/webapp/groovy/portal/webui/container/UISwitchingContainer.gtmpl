@@ -5,7 +5,9 @@
 		uicomponent.setId(componentId.substring("UIContainer-".length()));
 	}
 	if (uicomponent.width != null && uicomponent.width != "") {
-	  _ctx.getRequestContext().getJavascriptManager().require("SHARED/portal", "portal").require("SHARED/toggleContainer", "toggleContainer").addScripts("toggleContainer.addContainer('"+uicomponent.id+"', '" + uicomponent.width + "');");
+	  // A value as a script string literal, quotes included
+	  def toScriptString = { value -> org.json.JSONObject.quote(value).replace("<", "\\u003c") };
+	  _ctx.getRequestContext().getJavascriptManager().require("SHARED/portal", "portal").require("SHARED/toggleContainer", "toggleContainer").addScripts("toggleContainer.addContainer(" + toScriptString(uicomponent.id) + ", " + toScriptString(uicomponent.width) + ");");
 	}
   String style = "";
   String width = uicomponent.getWidth();
