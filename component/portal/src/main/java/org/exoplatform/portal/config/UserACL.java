@@ -365,16 +365,33 @@ public class UserACL {
     if (expression == null) {
       return false;
     }
-    String[] temp = expression.split(":");
-    String membershipType = temp.length == 2 ? temp[0].trim() : "*";
-    String groupId = temp.length == 2 ? temp[1].trim() : expression;
-    return isMemberOf(identity, membershipType, groupId);
+    String[] membership = parseExpression(expression);
+    return isMemberOf(identity, membership[0], membership[1]);
   }
 
   public boolean isMemberOf(Identity identity, String membershipType, String groupId) {
     return EVERYONE.equals(groupId)
            || (isGuestsGroup(groupId) && isAnonymousUser(identity))
            || (identity != null && identity.isMemberOf(groupId, membershipType));
+  }
+
+  /**
+   * Checks whether a designated {@link Identity} has the edit right an edit
+   * permission gives: an administrator has it, and so does a user who holds the
+   * membership the permission names
+   *
+   * @param identity {@link Identity} to check
+   * @param expression edit permission of type groupId or membershipType:groupId
+   * @return true if is an administrator or holds that membership, else false
+   */
+  public boolean hasEditPermission(Identity identity, String expression) {
+    if (isAdministrator(identity)) {
+      return true;
+    } else if (identity == null || expression == null) {
+      return false;
+    }
+    String[] membership = parseExpression(expression);
+    return identity.isMemberOf(membership[1], membership[0]);
   }
 
   public boolean hasEditPermission(Identity identity, String ownerType, String ownerId, String expression) {
@@ -388,7 +405,7 @@ public class UserACL {
     } else if (PortalConfig.USER_TYPE.equals(ownerType)) {
       return isSameUser(identity, ownerId);
     }
-    return isMemberOf(identity, expression);
+    return hasEditPermission(identity, expression);
   }
 
   public boolean hasAccessPermission(Identity identity,
@@ -552,6 +569,15 @@ public class UserACL {
       }
     }
     return result;
+  }
+
+  /**
+   * The membership type, then the group, that an expression of type groupId or
+   * membershipType:groupId names
+   */
+  private String[] parseExpression(String expression) {
+    String[] temp = expression.split(":");
+    return temp.length == 2 ? new String[] { temp[0].trim(), temp[1].trim() } : new String[] { "*", expression };
   }
 
   private boolean isSameUser(Identity identity, String ownerId) {
