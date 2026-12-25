@@ -484,6 +484,147 @@ public class JPASettingServiceImplTest extends BaseTest {
     assertNull(settingService.get(Context.GLOBAL, Scope.GLOBAL, "once"));
   }
 
+  public void testUpdateChangesTheStoredValueAlone() {
+    Context user = Context.USER.id("foo");
+    settingService.set(user, Scope.GLOBAL, "list", SettingValue.create("a,b"));
+    settingService.set(user, Scope.GLOBAL, "other", SettingValue.create("a,b"));
+
+    assertEquals("a,b,c", settingService.update(user, Scope.GLOBAL, "list", value -> value + ",c").getValue());
+
+    assertEquals("a,b,c", settingService.get(user, Scope.GLOBAL, "list").getValue());
+    assertEquals("a,b", settingService.get(user, Scope.GLOBAL, "other").getValue());
+  }
+
+  public void testUpdateStoresTheFirstValueOfAKey() {
+    Context user = Context.USER.id("foo");
+    List<String> read = new ArrayList<>();
+
+    settingService.update(user, Scope.APPLICATION.id("app"), "list", value -> {
+      read.add(value);
+      return "";
+    });
+
+    assertEquals(1, read.size());
+    assertNull(read.get(0));
+    assertEquals("", settingService.get(user, Scope.APPLICATION.id("app"), "list").getValue());
+  }
+
+  /**
+   * The request may have read the setting before another call changed it: the
+   * change is made from the value stored once the row is locked, not from the
+   * one the EntityManager of the request holds.
+   */
+  public void testUpdateReadsTheStoredValueAndNotTheOneTheRequestHolds() {
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "list", SettingValue.create("a"));
+    SettingsEntity held = settingsDAO.getSettingByContextAndScopeAndKey(Context.GLOBAL.getName(),
+                                                                        Context.GLOBAL.getId(),
+                                                                        Scope.GLOBAL.getName(),
+                                                                        null,
+                                                                        "list");
+    EntityManager entityManager = getService(EntityManagerService.class).getEntityManager();
+    entityManager.getTransaction().begin();
+    entityManager.createNativeQuery("UPDATE STG_SETTINGS SET VALUE = 'a,b' WHERE NAME = 'list'").executeUpdate();
+    entityManager.getTransaction().commit();
+    assertEquals("a", held.getValue());
+
+    assertEquals("a,b,c", settingService.update(Context.GLOBAL, Scope.GLOBAL, "list", value -> value + ",c").getValue());
+  }
+
+  /**
+   * Of two first values, the database refuses one: its change is made again
+   * from the value the other stored.
+   */
+  @SuppressWarnings({ "unchecked", "rawtypes" })
+  public void testUpdateStartsAgainWhenTheDatabaseRefusesTheFirstValue() {
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "list", SettingValue.create("a"));
+    SettingsDAO staleReadDao = mock(SettingsDAO.class, withSettings().defaultAnswer(AdditionalAnswers.delegatesTo(settingsDAO)));
+    doReturn(null).doAnswer(AdditionalAnswers.delegatesTo(settingsDAO))
+                  .when(staleReadDao)
+                  .getSettingForUpdate(nullable(String.class),
+                                       nullable(String.class),
+                                       nullable(String.class),
+                                       nullable(String.class),
+                                       nullable(String.class));
+    JPASettingServiceImpl staleReadService = new JPASettingServiceImpl(staleReadDao,
+                                                                        contextDAO,
+                                                                        scopeDAO,
+                                                                        (EventManagerImpl) getService(EventManager.class),
+                                                                        null);
+
+    assertEquals("a,b",
+                 staleReadService.update(Context.GLOBAL, Scope.GLOBAL, "list", value -> value == null ? "b" : value + ",b")
+                                 .getValue());
+
+    assertEquals("a,b", settingService.get(Context.GLOBAL, Scope.GLOBAL, "list").getValue());
+    assertEquals(1, settingsDAO.findAll().stream().filter(s -> "list".equals(s.getName())).count());
+  }
+
+  public void testUpdateFailsAtOnceWhenTheChangeFails() {
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "list", SettingValue.create("a"));
+    List<String> read = new ArrayList<>();
+
+    try {
+      settingService.update(Context.GLOBAL, Scope.GLOBAL, "list", value -> {
+        read.add(value);
+        throw new IllegalStateException("change failure");
+      });
+      fail("A change that fails must be reported");
+    } catch (IllegalStateException e) {
+      assertEquals("change failure", e.getMessage());
+    }
+    try {
+      settingService.update(Context.GLOBAL, Scope.GLOBAL, "list", value -> null);
+      fail("A change can't store no value");
+    } catch (IllegalArgumentException e) {
+      // expected
+    }
+
+    assertEquals(1, read.size());
+    assertEquals("a", settingService.get(Context.GLOBAL, Scope.GLOBAL, "list").getValue());
+  }
+
+  /** Unlike a save, whose failure is only logged */
+  @SuppressWarnings({ "unchecked", "rawtypes" })
+  public void testUpdateFailsWhenTheValueCanNotBeStored() {
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "list", SettingValue.create("a"));
+    SettingsDAO failingDao = mock(SettingsDAO.class, withSettings().defaultAnswer(AdditionalAnswers.delegatesTo(settingsDAO)));
+    doAnswer(i -> {
+      throw new IllegalStateException("database failure");
+    }).when(failingDao).update(any(SettingsEntity.class));
+    JPASettingServiceImpl failingService = new JPASettingServiceImpl(failingDao,
+                                                                      contextDAO,
+                                                                      scopeDAO,
+                                                                      (EventManagerImpl) getService(EventManager.class),
+                                                                      null);
+
+    try {
+      failingService.update(Context.GLOBAL, Scope.GLOBAL, "list", value -> "b");
+      fail("A value that can not be stored must be reported");
+    } catch (IllegalStateException e) {
+      assertEquals("database failure", e.getMessage());
+    }
+
+    assertEquals("a", settingService.get(Context.GLOBAL, Scope.GLOBAL, "list").getValue());
+  }
+
+  public void testUpdateFailsInsideAnActiveTransaction() {
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "list", SettingValue.create("a"));
+    EntityManager entityManager = getService(EntityManagerService.class).getEntityManager();
+    entityManager.getTransaction().begin();
+    try {
+      settingService.update(Context.GLOBAL, Scope.GLOBAL, "list", value -> "b");
+      fail("A setting can't be changed under its lock inside an active transaction");
+    } catch (IllegalStateException e) {
+      // expected
+    } finally {
+      if (entityManager.getTransaction().isActive()) {
+        entityManager.getTransaction().rollback();
+      }
+    }
+
+    assertEquals("a", settingService.get(Context.GLOBAL, Scope.GLOBAL, "list").getValue());
+  }
+
   private int countStoredByTwoConcurrentCalls(JPASettingServiceImpl service, String key) throws Exception {
     ExecutorService executor = Executors.newFixedThreadPool(2);
     try {

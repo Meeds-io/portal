@@ -113,6 +113,31 @@ public class SettingsDAO extends GenericDAOJPAImpl<SettingsEntity, Long> impleme
     }
   }
 
+  /**
+   * The lock is on the setting's row alone, read by its id: with a condition on
+   * the context and the scope, it could reach their rows, which the settings of
+   * other users share. What this EntityManager holds of the setting is left
+   * aside first, else the query would answer the value read before the lock.
+   */
+  @ExoTransactional
+  @Override
+  public SettingsEntity getSettingForUpdate(String contextType,
+                                            String contextName,
+                                            String scopeType,
+                                            String scopeName,
+                                            String key) {
+    SettingsEntity setting = getSettingByContextAndScopeAndKey(contextType, contextName, scopeType, scopeName, key);
+    if (setting == null) {
+      return null;
+    }
+    getEntityManager().detach(setting);
+    return getEntityManager().createNamedQuery("SettingsEntity.getSettingForUpdate", SettingsEntity.class)
+                             .setParameter("settingId", setting.getId())
+                             .getResultStream()
+                             .findFirst()
+                             .orElse(null);
+  }
+
   @ExoTransactional
   @Override
   public long countSettingsByNameAndValueAndScope(String scopeType, String scopeName, String key, String value) {

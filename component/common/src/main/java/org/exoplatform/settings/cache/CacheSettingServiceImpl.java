@@ -37,6 +37,7 @@ import io.meeds.common.TransactionCallbacks;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 
 /**
  * Created by The eXo Platform SAS Author : eXoPlatform bangnv@exoplatform.com
@@ -127,6 +128,21 @@ public class CacheSettingServiceImpl implements SettingService {
     boolean saved = service.setIfAbsent(context, scope, key, value);
     evict(new SettingKey(context, scope, key));
     return saved;
+  }
+
+  /**
+   * {@inheritDoc}
+   * <p>
+   * The key is evicted from the cache whether the change is stored or fails,
+   * so that the next read loads what is stored.
+   */
+  @Override
+  public SettingValue<?> update(Context context, Scope scope, String key, UnaryOperator<String> change) {
+    try {
+      return service.update(context, scope, key, change);
+    } finally {
+      evict(new SettingKey(context, scope, key));
+    }
   }
 
   /**

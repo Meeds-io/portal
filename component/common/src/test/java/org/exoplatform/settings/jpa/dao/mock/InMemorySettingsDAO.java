@@ -69,6 +69,11 @@ public class InMemorySettingsDAO extends AbstractInMemoryDAO<SettingsEntity> imp
   }
 
   @Override
+  public SettingsEntity getSettingForUpdate(String contextType, String contextName, String scopeType, String scopeName, String key) {
+    return getSettingByContextAndScopeAndKey(contextType, contextName, scopeType, scopeName, key);
+  }
+
+  @Override
   public long countSettingsByNameAndValueAndScope(String scopeType, String scopeName, String key, String value) {
     return entities.values()
                    .stream()
