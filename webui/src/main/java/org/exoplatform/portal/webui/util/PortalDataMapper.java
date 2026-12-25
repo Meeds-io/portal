@@ -21,6 +21,8 @@ package org.exoplatform.portal.webui.util;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 import org.apache.commons.lang3.StringUtils;
 import org.gatein.common.net.media.MediaType;
@@ -29,6 +31,7 @@ import org.gatein.pc.api.info.ModeInfo;
 import org.gatein.pc.api.info.PortletInfo;
 import org.gatein.pc.portlet.impl.info.ContainerPortletInfo;
 
+import org.exoplatform.commons.utils.PropertyManager;
 import org.exoplatform.portal.config.UserPortalConfigService;
 import org.exoplatform.portal.config.model.Application;
 import org.exoplatform.portal.config.model.Container;
@@ -46,8 +49,10 @@ import org.exoplatform.portal.webui.page.UIPage;
 import org.exoplatform.portal.webui.page.UIPageBody;
 import org.exoplatform.portal.webui.page.UISiteBody;
 import org.exoplatform.portal.webui.portal.UIPortal;
+import org.exoplatform.resolver.ResourceResolver;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
+import org.exoplatform.web.application.RequestContext;
 import org.exoplatform.webui.application.WebuiRequestContext;
 import org.exoplatform.webui.core.UIComponent;
 
@@ -58,6 +63,25 @@ public class PortalDataMapper {
   public static final String SITE_LAYOUT_TEMPLATE = "system:/groovy/portal/webui/container/UISiteLayout.gtmpl";
 
   protected static final Log log                  = ExoLogger.getLogger("portal:PortalDataMapper");
+
+  /** What a page container is displayed with instead of its own template */
+  static final String DEFAULT_CONTAINER_TEMPLATE = "system:/groovy/portal/webui/container/UIContainer.gtmpl";
+
+  /**
+   * The template addresses a page container keeps: a {@code .gtmpl} path with
+   * the {@code system:}, {@code war:}, {@code app:}, {@code jar:} or no prefix.
+   * The path isn't empty and doesn't start with a space, holds no control nor
+   * format character, no line separator, none of {@code \ : % ; ? #} and no
+   * {@code ..}
+   */
+  private static final Pattern ACCEPTED_ADDRESS =
+      Pattern.compile("(?!.*\\.\\.)(?:(?:system|war|app|jar):)?(?!\\s)[^\\p{C}\\p{Zl}\\p{Zp}\\\\:%;?#]+\\.gtmpl");
+
+  /** The addresses found: they aren't looked up again */
+  private static final Set<String> FOUND_ADDRESSES = ConcurrentHashMap.newKeySet();
+
+  /** The containers already logged */
+  private static final Set<String> REPORTED_CONTAINERS = ConcurrentHashMap.newKeySet();
 
   public static void toUIPortlet(UIPortlet uiPortlet, Application model) {
     PortletState portletState = new PortletState(model.getState());
@@ -109,7 +133,8 @@ public class PortalDataMapper {
     uiContainer.setDescription(model.getDescription());
     uiContainer.setFactoryId(model.getFactoryId());
     uiContainer.setName(model.getName());
-    uiContainer.setTemplate(model.getTemplate());
+    uiContainer.setLogReference(getLogReference(model));
+    uiContainer.setTemplate(getAcceptedTemplate(model));
     if (model.getAccessPermissions() != null) {
       uiContainer.setAccessPermissions(model.getAccessPermissions());
     }
@@ -145,6 +170,73 @@ public class PortalDataMapper {
 
   public static void toUIPortalWithMetaLayout(UIPortal uiPortal, PortalConfig model) {
     buildUIPortal(uiPortal, model, true);
+  }
+
+  /**
+   * @param template the template a page container keeps
+   * @param logReference what the logs name the container with
+   * @return the template the container is displayed with: the given one when
+   *         the resolver of its prefix finds its file, or outside a web request,
+   *         else {@link #DEFAULT_CONTAINER_TEMPLATE}
+   */
+  public static String getDisplayedTemplate(String template, String logReference) {
+    if (!(RequestContext.getCurrentInstance() instanceof WebuiRequestContext context) || isFound(context, template)) {
+      return template;
+    }
+    report(logReference);
+    return DEFAULT_CONTAINER_TEMPLATE;
+  }
+
+  /**
+   * @param container a stored container
+   * @return the template the container keeps: its own one when it is blank or
+   *         an accepted address, else {@link #DEFAULT_CONTAINER_TEMPLATE}, which
+   *         a name made of letters gets without a log
+   */
+  static String getAcceptedTemplate(Container container) {
+    String template = container.getTemplate();
+    if (StringUtils.isBlank(template) || ACCEPTED_ADDRESS.matcher(template).matches()) {
+      return template;
+    }
+    if (!StringUtils.isAlpha(template)) {
+      report(getLogReference(container));
+    }
+    return DEFAULT_CONTAINER_TEMPLATE;
+  }
+
+  /** The storage id of the container, or its id, or else its name */
+  private static String getLogReference(Container container) {
+    if (StringUtils.isNotBlank(container.getStorageId())) {
+      return "with storage id '" + container.getStorageId() + "'";
+    } else if (StringUtils.isNotBlank(container.getId())) {
+      return "with id '" + container.getId() + "'";
+    } else {
+      return "named '" + container.getName() + "'";
+    }
+  }
+
+  private static void report(String logReference) {
+    if (REPORTED_CONTAINERS.add(logReference)) {
+      log.warn("Container {} is displayed with the default container template", logReference);
+    }
+  }
+
+  private static boolean isFound(WebuiRequestContext context, String template) {
+    boolean developing = PropertyManager.isDevelopping();
+    if (!developing && FOUND_ADDRESSES.contains(template)) {
+      return true;
+    }
+    boolean found = false;
+    try {
+      ResourceResolver resolver = context.getResourceResolver(template);
+      found = resolver != null && resolver.getResource(template) != null;
+    } catch (Exception e) {
+      log.debug("Error while looking up the template {}", template, e);
+    }
+    if (found && !developing) {
+      FOUND_ADDRESSES.add(template);
+    }
+    return found;
   }
 
   private static void buildUIPortal(UIPortal uiPortal, PortalConfig model, boolean metaLayout) {
