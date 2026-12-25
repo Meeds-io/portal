@@ -31,6 +31,7 @@ import org.gatein.pc.api.info.ModeInfo;
 import org.gatein.pc.api.info.PortletInfo;
 import org.gatein.pc.portlet.impl.info.ContainerPortletInfo;
 
+import org.exoplatform.commons.utils.HTMLEntityEncoder;
 import org.exoplatform.commons.utils.PropertyManager;
 import org.exoplatform.portal.config.UserPortalConfigService;
 import org.exoplatform.portal.config.model.Application;
@@ -77,6 +78,9 @@ public class PortalDataMapper {
   private static final Pattern ACCEPTED_ADDRESS =
       Pattern.compile("(?!.*\\.\\.)(?:(?:system|war|app|jar):)?(?!\\s)[^\\p{C}\\p{Zl}\\p{Zp}\\\\:%;?#]+\\.gtmpl");
 
+  /** The ids kept as they are */
+  private static final Pattern ACCEPTED_ID = Pattern.compile("[\\p{L}\\p{Nd}_.:-]+");
+
   /** The addresses found: they aren't looked up again */
   private static final Set<String> FOUND_ADDRESSES = ConcurrentHashMap.newKeySet();
 
@@ -85,8 +89,8 @@ public class PortalDataMapper {
 
   public static void toUIPortlet(UIPortlet uiPortlet, Application model) {
     PortletState portletState = new PortletState(model.getState());
-    uiPortlet.setWidth(model.getWidth());
-    uiPortlet.setHeight(model.getHeight());
+    uiPortlet.setWidth(getDisplayedSize(model.getWidth()));
+    uiPortlet.setHeight(getDisplayedSize(model.getHeight()));
     uiPortlet.setState(portletState);
     uiPortlet.setTitle(model.getTitle());
     uiPortlet.setIcon(model.getIcon());
@@ -96,7 +100,7 @@ public class PortalDataMapper {
     uiPortlet.setShowPortletMode(model.getShowApplicationMode());
     uiPortlet.setProperties(model.getProperties());
     uiPortlet.setTheme(model.getTheme());
-    uiPortlet.setId(model.getId());
+    uiPortlet.setId(getDisplayedId(model.getId(), model.getStorageId()));
     if (model.getAccessPermissions() != null) {
       uiPortlet.setAccessPermissions(model.getAccessPermissions());
     }
@@ -121,18 +125,25 @@ public class PortalDataMapper {
     }
   }
 
+  /**
+   * Maps a container for its templates: cssClass and name arrive already written
+   * for an attribute, title, icon and description as stored. An id holding other
+   * than letters, digits, - _ . : is replaced by the storage id, which a window
+   * declared in a configuration lacks. UIAddOnContainer finds its applications by
+   * that name.
+   */
   public static void toUIContainer(UIContainer uiContainer, Container model) {
     uiContainer.setStorageId(model.getStorageId());
-    uiContainer.setId(model.getId());
-    uiContainer.setWidth(model.getWidth());
-    uiContainer.setHeight(model.getHeight());
+    uiContainer.setId(getDisplayedId(model.getId(), model.getStorageId()));
+    uiContainer.setWidth(getDisplayedSize(model.getWidth()));
+    uiContainer.setHeight(getDisplayedSize(model.getHeight()));
     uiContainer.setProfiles(model.getProfiles());
-    uiContainer.setCssClass(model.getCssClass());
+    uiContainer.setCssClass(toAttributeValue(model.getCssClass()));
     uiContainer.setTitle(model.getTitle());
     uiContainer.setIcon(model.getIcon());
     uiContainer.setDescription(model.getDescription());
     uiContainer.setFactoryId(model.getFactoryId());
-    uiContainer.setName(model.getName());
+    uiContainer.setName(toAttributeValue(model.getName()));
     uiContainer.setLogReference(getLogReference(model));
     uiContainer.setTemplate(getAcceptedTemplate(model));
     if (model.getAccessPermissions() != null) {
@@ -202,6 +213,29 @@ public class PortalDataMapper {
       report(getLogReference(container));
     }
     return DEFAULT_CONTAINER_TEMPLATE;
+  }
+
+  /**
+   * @return the value as written in an HTML attribute, its spaces kept, or null
+   */
+  private static String toAttributeValue(String value) {
+    return value == null ? null : HTMLEntityEncoder.getInstance().encodeHTML(value);
+  }
+
+  /**
+   * @return the given id when it is blank or made of letters, digits and
+   *         {@code - _ . :}, else the storage id
+   */
+  private static String getDisplayedId(String id, String storageId) {
+    return StringUtils.isBlank(id) || ACCEPTED_ID.matcher(id).matches() ? id : storageId;
+  }
+
+  /**
+   * @return the given width or height, or null when it holds a double quote or a
+   *         text that is not part of a size, in any case
+   */
+  private static String getDisplayedSize(String size) {
+    return StringUtils.contains(size, '"') || StringUtils.containsIgnoreCase(size, "javascript:") ? null : size;
   }
 
   /** The storage id of the container, or its id, or else its name */
