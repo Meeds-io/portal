@@ -38,6 +38,8 @@ import org.exoplatform.container.component.ComponentRequestLifecycle;
 import org.exoplatform.container.component.RequestLifeCycle;
 import org.exoplatform.container.xml.InitParams;
 import org.exoplatform.container.xml.ObjectParameter;
+import org.exoplatform.services.cache.CacheService;
+import org.exoplatform.services.cache.ExoCache;
 import org.exoplatform.services.organization.BaseOrganizationService;
 import org.exoplatform.services.organization.cache.OrganizationCacheHandler;
 import org.exoplatform.services.organization.idm.cache.CacheableGroupHandlerImpl;
@@ -45,6 +47,7 @@ import org.exoplatform.services.organization.idm.cache.CacheableMembershipHandle
 import org.exoplatform.services.organization.idm.cache.CacheableMembershipTypeHandlerImpl;
 import org.exoplatform.services.organization.idm.cache.CacheableUserHandlerImpl;
 import org.exoplatform.services.organization.idm.cache.CacheableUserProfileHandlerImpl;
+import org.exoplatform.services.organization.idm.cache.UserNameMatch;
 
 import io.meeds.services.organization.plugin.GroupDecoratorPlugin;
 import io.meeds.services.organization.plugin.UserDecoratorPlugin;
@@ -71,10 +74,15 @@ public class PicketLinkIDMOrganizationServiceImpl extends BaseOrganizationServic
 
   private static final boolean               traceLoggingEnabled  = log.isTraceEnabled();
 
+  private static final String                USER_NAME_CACHE      = "portal.UserName";
+
   // The cache evictions of the thread's writes, run again once its IDM
-  // transaction has ended: a copy cached before the commit is removed then,
-  // but a load still running on another node, or one already writing its
-  // result on this one, keeps its copy until the entry expires
+  // transaction has ended: a copy cached before the commit is removed then.
+  // Until the entry expires, a copy can still come from a load running on
+  // another node, from a load already writing its result on this one, or from a
+  // read made later in a transaction started before the commit, which may see
+  // the former state. When such a read finds no user by a name, that answer is
+  // not kept.
   private final ThreadLocal<List<Runnable>>  afterTransaction     = new ThreadLocal<>();
 
   // Indicates whether any call to startRequest and endRequest is accepted
@@ -82,7 +90,8 @@ public class PicketLinkIDMOrganizationServiceImpl extends BaseOrganizationServic
 
   public PicketLinkIDMOrganizationServiceImpl(InitParams params,
                                               PicketLinkIDMService idmService,
-                                              OrganizationCacheHandler organizationCacheHandler)
+                                              OrganizationCacheHandler organizationCacheHandler,
+                                              CacheService cacheService)
       throws Exception {
     this.idmService_ = (PicketLinkIDMServiceImpl) idmService;
     this.organizationCacheHandler = organizationCacheHandler;
@@ -102,7 +111,9 @@ public class PicketLinkIDMOrganizationServiceImpl extends BaseOrganizationServic
                                                 this,
                                                 idmService,
                                                 this.configuration.isCountPaginatedUsers());
-      userDAO_ = new CacheableUserHandlerImpl(organizationCacheHandler, this, idmService);
+      ExoCache<String, UserNameMatch> userNameCache =
+                                                    cacheService == null ? null : cacheService.getCacheInstance(USER_NAME_CACHE);
+      userDAO_ = new CacheableUserHandlerImpl(organizationCacheHandler, this, idmService, userNameCache);
       userProfileDAO_ = new CacheableUserProfileHandlerImpl(organizationCacheHandler, this, idmService);
       membershipDAO_ = new CacheableMembershipHandlerImpl(organizationCacheHandler, this, idmService, true);
       membershipTypeDAO_ = new CacheableMembershipTypeHandlerImpl(organizationCacheHandler, this, idmService);
@@ -114,6 +125,13 @@ public class PicketLinkIDMOrganizationServiceImpl extends BaseOrganizationServic
       membershipTypeDAO_ = new MembershipTypeDAOImpl(this, idmService);
     }
 
+  }
+
+  public PicketLinkIDMOrganizationServiceImpl(InitParams params,
+                                              PicketLinkIDMService idmService,
+                                              OrganizationCacheHandler organizationCacheHandler)
+      throws Exception {
+    this(params, idmService, organizationCacheHandler, null);
   }
 
   public PicketLinkIDMOrganizationServiceImpl(InitParams params, PicketLinkIDMService idmService)
@@ -365,7 +383,11 @@ public class PicketLinkIDMOrganizationServiceImpl extends BaseOrganizationServic
     }
     case UserDecoratorPlugin userDecoratorPlugin -> {
       ((UserDAOImpl) userDAO_).addDecoratorPlugin(userDecoratorPlugin);
-      organizationCacheHandler.getUserCache().clearCache();
+      if (userDAO_ instanceof CacheableUserHandlerImpl cachedUserHandler) {
+        cachedUserHandler.clearCache();
+      } else {
+        organizationCacheHandler.getUserCache().clearCache();
+      }
     }
     case UserProfileDecoratorPlugin userProfileDecoratorPlugin -> {
       ((UserProfileDAOImpl) userDAO_).addDecoratorPlugin(userProfileDecoratorPlugin);

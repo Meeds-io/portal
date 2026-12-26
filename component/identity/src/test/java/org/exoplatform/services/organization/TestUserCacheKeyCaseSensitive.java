@@ -18,14 +18,25 @@
  */
 package org.exoplatform.services.organization;
 
-import java.util.UUID;
+import static java.util.concurrent.TimeUnit.SECONDS;
 
+import java.lang.reflect.Field;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+import org.exoplatform.commons.cache.future.FutureExoCache;
 import org.exoplatform.component.test.AbstractKernelTest;
 import org.exoplatform.component.test.ConfigurationUnit;
 import org.exoplatform.component.test.ConfiguredBy;
 import org.exoplatform.component.test.ContainerScope;
+import org.exoplatform.services.cache.CacheService;
 import org.exoplatform.services.cache.ExoCache;
 import org.exoplatform.services.organization.cache.OrganizationCacheHandler;
+import org.exoplatform.services.organization.idm.cache.CacheableUserHandlerImpl;
+import org.exoplatform.services.organization.idm.cache.UserNameMatch;
 
 /**
  * Where the identity store matches names exactly, so that "John" and "john"
@@ -90,6 +101,55 @@ public class TestUserCacheKeyCaseSensitive extends AbstractKernelTest {// NOSONA
     assertNotNull("The other account stays cached", cacheHandler().getUserCache().get(lowerName));
     assertFalse(userHandler.findUserByName(upperName, UserStatus.ANY).isEnabled());
     assertTrue(userHandler.findUserByName(lowerName, UserStatus.ANY).isEnabled());
+  }
+
+  public void testNothingIsKeptAboutANameThatIsNotAStoredLogin() throws Exception {
+    UserHandler userHandler = organizationService.getUserHandler();
+    ExoCache<String, UserNameMatch> userNameCache = getContainer().getComponentInstanceOfType(CacheService.class)
+                                                                  .getCacheInstance("portal.UserName");
+    userNameCache.clearCache();
+    String absentName = "Absent-" + UUID.randomUUID();
+
+    assertNull(userHandler.findUserByName(absentName, UserStatus.ANY));
+    // Each name is read first in its transaction, the only one that would keep it
+    restartTransaction();
+    assertNull(userHandler.findUserByName(upperName.toUpperCase(), UserStatus.ANY));
+
+    assertEquals(0, userNameCache.getCacheSize());
+  }
+
+  @SuppressWarnings("unchecked")
+  public void testAUserLoadInFlightDoesNotCacheWhatItReadBeforeTheWrite() throws Exception {
+    UserHandler userHandler = organizationService.getUserHandler();
+    ExoCache<String, User> userCache = cacheHandler().getUserCache();
+    User stale = userHandler.findUserByName(upperName, UserStatus.ANY);
+    userCache.remove(upperName);
+    Field field = CacheableUserHandlerImpl.class.getDeclaredField("futureUserCache");
+    field.setAccessible(true);
+    Object original = field.get(userHandler);
+    CountDownLatch loading = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    FutureExoCache<String, User, Object> blocked = new FutureExoCache<>((context, key) -> {
+      loading.countDown();
+      release.await(10, SECONDS);
+      return stale;
+    }, userCache);
+    field.set(userHandler, blocked);
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      Future<User> load = executor.submit(() -> blocked.get(null, upperName));
+      assertTrue(loading.await(10, SECONDS));
+
+      userHandler.setEnabled(upperName, false, false);
+      release.countDown();
+      assertSame(stale, load.get(10, SECONDS));
+
+      assertNull(userCache.get(upperName));
+    } finally {
+      release.countDown();
+      executor.shutdownNow();
+      field.set(userHandler, original);
+    }
   }
 
   private void createUser(String userName, String firstName) throws Exception {
