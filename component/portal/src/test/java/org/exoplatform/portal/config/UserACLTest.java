@@ -18,6 +18,7 @@
  */
 package org.exoplatform.portal.config;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.doReturn;
@@ -34,12 +35,14 @@ import org.junit.Test;
 
 import org.exoplatform.container.xml.InitParams;
 import org.exoplatform.container.xml.ValueParam;
+import org.exoplatform.portal.config.model.Page;
 import org.exoplatform.portal.config.model.PortalConfig;
 import org.exoplatform.services.organization.OrganizationService;
 import org.exoplatform.services.organization.User;
 import org.exoplatform.services.organization.UserHandler;
 import org.exoplatform.services.organization.UserStatus;
 import org.exoplatform.services.security.Identity;
+import org.exoplatform.services.security.IdentityConstants;
 import org.exoplatform.services.security.MembershipEntry;
 
 public class UserACLTest {
@@ -55,6 +58,14 @@ public class UserACLTest {
    * draft_john's draft of the site {@code team}
    */
   private static final String AMBIGUOUS_DRAFT_SITE_NAME = "portal_team_draft_draft_john";
+
+  private static final String USERS_GROUP              = "/platform/users";
+
+  private static final String GUESTS_GROUP             = "/platform/guests";
+
+  /** Edit permissions that name no membership a user can hold here */
+  private static final String[] PERMISSIONS_NAMING_NO_HELD_MEMBERSHIP = { UserACL.EVERYONE, "*:Everyone",
+      "manager:Everyone", GUESTS_GROUP, "*:" + GUESTS_GROUP };
 
   private OrganizationService organizationService;
 
@@ -164,6 +175,75 @@ public class UserACLTest {
   public void shouldRefuseDraftSiteToAnonymous() {
     assertFalse(userAcl.hasAccessPermission(null, PortalConfig.DRAFT, DRAFT_SITE_NAME, Collections.emptyList()));
     assertFalse(userAcl.hasEditPermission(null, PortalConfig.DRAFT, DRAFT_SITE_NAME, null));
+  }
+
+  @Test
+  public void shouldGrantEditRightToNoneButAdministratorsWhenNoHeldMembershipIsNamed() {
+    Identity user = member("john", USERS_GROUP, "member");
+    Identity administrator = member("admin", ADMINISTRATORS_GROUP, "manager");
+
+    for (String permission : PERMISSIONS_NAMING_NO_HELD_MEMBERSHIP) {
+      assertEditRight(false, user, permission);
+      assertEditRight(false, null, permission);
+      assertEditRight(true, administrator, permission);
+    }
+  }
+
+  @Test
+  public void shouldGrantEditRightToTheHoldersOfTheNamedMembership() {
+    Identity user = member("john", USERS_GROUP, "member");
+
+    assertEditRight(true, user, "*:" + USERS_GROUP);
+    assertEditRight(true, user, USERS_GROUP);
+    assertEditRight(true, user, "member:" + USERS_GROUP);
+    assertEditRight(true, user, " member : " + USERS_GROUP + " ");
+    assertEditRight(false, user, "manager:" + USERS_GROUP);
+    assertEditRight(false, user, "*:/spaces/team");
+    assertEditRight(false, user, "member");
+    assertEditRight(false, user, "*:" + USERS_GROUP + ",*:/spaces/team");
+    assertEditRight(false, user, "");
+    assertEditRight(false, user, " ");
+    assertEditRight(false, user, null);
+    assertEditRight(true, member("guest", GUESTS_GROUP, "member"), "*:" + GUESTS_GROUP);
+  }
+
+  @Test
+  public void shouldKeepAnEveryoneAccessPermissionOpenToVisitors() {
+    Page page = page(PortalConfig.PORTAL_TYPE, "site", UserACL.EVERYONE, ADMINISTRATORS_GROUP);
+
+    assertTrue(userAcl.hasAccessPermission(page, null));
+    assertTrue(userAcl.hasAccessPermission(page, identity(IdentityConstants.ANONIM)));
+    assertTrue(userAcl.isMemberOf(null, UserACL.EVERYONE));
+    assertTrue(userAcl.isMemberOf(identity(IdentityConstants.ANONIM), "*:" + UserACL.EVERYONE));
+    assertTrue(userAcl.isMemberOf(null, "*:" + GUESTS_GROUP));
+  }
+
+  private void assertEditRight(boolean expected, Identity identity, String permission) {
+    String message = permission + " / " + (identity == null ? null : identity.getUserId());
+    assertEquals(message, expected, userAcl.hasEditPermission(identity, permission));
+    assertEquals(message,
+                 expected,
+                 userAcl.hasEditPermission(page(PortalConfig.PORTAL_TYPE, "site", ADMINISTRATORS_GROUP, permission), identity));
+    assertEquals(message,
+                 expected,
+                 userAcl.hasEditPermission(page(PortalConfig.GROUP_TYPE, "/platform/web", ADMINISTRATORS_GROUP, permission),
+                                           identity));
+    PortalConfig site = new PortalConfig(PortalConfig.PORTAL_TYPE, "site");
+    site.setEditPermission(permission);
+    assertEquals(message, expected, userAcl.hasEditPermission(site, identity));
+  }
+
+  private Page page(String ownerType, String ownerId, String accessPermission, String editPermission) {
+    Page page = new Page();
+    page.setOwnerType(ownerType);
+    page.setOwnerId(ownerId);
+    page.setAccessPermissions(new String[] { accessPermission });
+    page.setEditPermission(editPermission);
+    return page;
+  }
+
+  private Identity member(String username, String group, String membershipType) {
+    return new Identity(username, List.of(new MembershipEntry(group, membershipType)));
   }
 
   private void existingUsers(String... usernames) throws Exception {
