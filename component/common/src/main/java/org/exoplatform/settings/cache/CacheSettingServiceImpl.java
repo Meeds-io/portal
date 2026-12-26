@@ -337,10 +337,10 @@ public class CacheSettingServiceImpl implements SettingService {
    * Evicts once the write is done, and again once the transaction completes:
    * inside a transaction, a read made before the commit caches the former value
    * again. The loads in flight on this node are invalidated first, so that none
-   * of them puts the former value back. Another node receives the eviction as a
-   * cache invalidation, which reaches its cache and not its loads in flight: a
-   * load already running there that read the former value keeps it until the
-   * entry expires.
+   * of them puts the former value back. When the cache is asynchronously
+   * invalidated, another node receives the eviction as a cache invalidation,
+   * which forgets its loads in flight before it reaches its cache, so none of
+   * them keeps the former value there either.
    */
   private void evict(Runnable eviction) {
     eviction.run();

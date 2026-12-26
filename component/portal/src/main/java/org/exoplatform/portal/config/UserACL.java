@@ -158,13 +158,10 @@ public class UserACL {
       allGroups = md.getPortalCreateGroups();
     }
     portalCreatorGroups = defragmentPermission(allGroups);
-    futureIdentitiesCache = new FutureExoCache<>((c, k) -> {
-      Identity identity = getAuthenticator().createIdentity(k);
-      if (identity != null) {
-        getIdentityRegistry().register(identity);
-      }
-      return identity;
-    }, getCacheService().getCacheInstance(CACHE_NAME));
+    // The load only returns the identity. FutureExoCache writes it into the cache, which the IdentityRegistry reads too,
+    // and keeps nothing when another server changes it meanwhile
+    futureIdentitiesCache = new FutureExoCache<>((c, k) -> getAuthenticator().createIdentity(k),
+                                                 getCacheService().getCacheInstance(CACHE_NAME));
   }
 
   public void addGroupVisibilityPlugin(GroupVisibilityPlugin plugin) {

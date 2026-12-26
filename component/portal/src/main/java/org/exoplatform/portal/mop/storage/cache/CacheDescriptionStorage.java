@@ -153,8 +153,8 @@ public class CacheDescriptionStorage extends DescriptionStorageImpl {
    * Inside a transaction, the cache entries are cleared again once the
    * transaction completes: a concurrent read made before the commit caches the
    * previous descriptions again. The loads in flight are invalidated first so
-   * that they don't cache them either, unless one is already writing its
-   * result: the cache expiry is then the backstop.
+   * that they don't keep them either: one already writing its result removes
+   * it once written.
    */
   private void removeFromCache(String id) {
     Runnable eviction = () -> {

@@ -21,6 +21,7 @@ package org.exoplatform.commons.cache.future;
 import java.io.Serializable;
 
 import org.exoplatform.services.cache.ExoCache;
+import org.exoplatform.services.cache.RemoteChangeListener;
 
 public class FutureExoCache<K extends Serializable, V, C> extends FutureCache<K, V, C> {
 
@@ -32,6 +33,20 @@ public class FutureExoCache<K extends Serializable, V, C> extends FutureCache<K,
 
         //
         this.cache = cache;
+
+        // A load in flight holds no entry yet, which a change of another server would
+        // remove: it is forgotten instead
+        cache.addRemoteChangeListener(new RemoteChangeListener<K>() {
+            @Override
+            public void onRemoteChange(K key) {
+                removeFuture(key);
+            }
+
+            @Override
+            public void onRemoteClear() {
+                clearFutures();
+            }
+        });
     }
 
     @Override
@@ -61,5 +76,10 @@ public class FutureExoCache<K extends Serializable, V, C> extends FutureCache<K,
     public void putOnly(K key, V value)
     {
        cache.putLocal(key, value);
+    }
+
+    @Override
+    protected void removeOnly(K key) {
+        cache.removeLocal(key);
     }
 }
