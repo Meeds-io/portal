@@ -200,7 +200,13 @@ public class CacheableUserHandlerImpl extends UserDAOImpl {
 
   @Override
   protected void onUserWritten(String userName) {
-    orgService.runNowAndAfterTransaction(() -> evictUser(userName));
+    orgService.runNowAndAfterTransaction(() -> {
+      evictUser(userName);
+      // A configuration with ExoLegacyFallbackIdentityStoreRepository reads
+      // profile attributes from a directory, which changes without a write of
+      // the profile: a sign-in, which saves the user, has them read again
+      userProfileCache.remove(userName);
+    });
   }
 
   public void clearCache() {

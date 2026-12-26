@@ -223,8 +223,7 @@ public class UserDAOImpl extends AbstractDAOImpl implements UserHandler {
     user.setCreatedDate(existingUser.getCreatedDate());
     user.setCreationSource(existingUser.getCreationSource());
 
-    org.picketlink.idm.api.User plIDMUser = session.getPersistenceManager().findUser(user.getUserName());
-    persistUserInfo(user, plIDMUser, session, false);
+    persistUserInfo(user, session, false);
 
     onUserWritten(existingUser.getUserName());
 
