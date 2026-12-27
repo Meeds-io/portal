@@ -35,7 +35,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.UnaryOperator;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.gatein.common.io.IOTools;
 
@@ -80,12 +84,18 @@ public class ScriptLoader implements Loader<ScriptKey, ScriptContent, Object> {
   private static final CompilerOptions.Environment  EXTERNS                        = CompilerOptions.Environment.BROWSER;
 
   /**
+   * The declaration of a global name in the browser's definitions
+   */
+  private static final Pattern                      GLOBAL_DECLARATION             =
+                                                                       Pattern.compile("^(?:var|function)\\s+([\\w$]+)", Pattern.MULTILINE);
+
+  /**
    * Every option {@link #compile(String, String)} sets, part of each minified
    * script's key: a script minified with other options is minified again.
    */
   private static final String                       COMPILER_OPTIONS               = COMPILATION_LEVEL + ";NON_STANDARD_JSDOC="
       + NON_STANDARD_JSDOC + ";strictModeInput=" + STRICT_MODE_INPUT + ";in=" + LANGUAGE_IN + ";out=" + LANGUAGE_OUT + ";externs="
-      + EXTERNS;
+      + EXTERNS + ";globalNamesOnly";
 
   private static final boolean  DEVELOPPING                    = PropertyManager.isDevelopping();
 
@@ -94,6 +104,8 @@ public class ScriptLoader implements Loader<ScriptKey, ScriptContent, Object> {
   protected static final Log    LOG                            = ExoLogger.getLogger(ScriptLoader.class);
 
   private static Path           servedDirectory;
+
+  private static String                 globalNames;
 
   private final JavascriptConfigService service;
 
@@ -270,12 +282,12 @@ public class ScriptLoader implements Loader<ScriptKey, ScriptContent, Object> {
     COMPILATION_LEVEL.setOptionsForCompilationLevel(options);
 
     List<SourceFile> inputs = List.of(SourceFile.fromCode(sourceName, source));
+    // One object per compilation: the compiler clears its text once read
+    List<SourceFile> externs = List.of(SourceFile.fromCode("externs", getGlobalNames()));
 
     com.google.javascript.jscomp.Compiler compiler = new Compiler();
     compiler.setErrorManager(new LoggerErrorManager(java.util.logging.Logger.getLogger(ScriptLoader.class.getName())));
-    Result res = compiler.compile(AbstractCommandLineRunner.getBuiltinExterns(EXTERNS),
-                                  inputs,
-                                  options);
+    Result res = compiler.compile(externs, inputs, options);
     if (res.success) {
       return new Minification(compiler.toSource(), null);
     } else {
@@ -290,6 +302,29 @@ public class ScriptLoader implements Loader<ScriptKey, ScriptContent, Object> {
       }
       return new Minification(null, msg.toString());
     }
+  }
+
+  /**
+   * @return the declaration of the browser's global names, without the rest of
+   *         the browser's definitions. The compiler reads again what it is given
+   *         for each script, about a second for the whole definitions, while at
+   *         this level it needs the names only: it refuses a script whose top
+   *         level declares <code>const history</code>, which is then served as
+   *         is, and doesn't take a function's own <code>Boolean</code> for the
+   *         browser's.
+   */
+  private static synchronized String getGlobalNames() throws IOException {
+    if (globalNames == null) {
+      Set<String> names = new TreeSet<>();
+      for (SourceFile definitions : AbstractCommandLineRunner.getBuiltinExterns(EXTERNS)) {
+        Matcher matcher = GLOBAL_DECLARATION.matcher(definitions.getCode());
+        while (matcher.find()) {
+          names.add(matcher.group(1));
+        }
+      }
+      globalNames = "var " + String.join(",", names) + ";";
+    }
+    return globalNames;
   }
 
 }
