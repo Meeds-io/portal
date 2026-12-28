@@ -575,7 +575,7 @@ public class JPASettingServiceImplTest extends BaseTest {
     try {
       settingService.update(Context.GLOBAL, Scope.GLOBAL, "list", value -> null);
       fail("A change can't store no value");
-    } catch (IllegalArgumentException e) {
+    } catch (IllegalArgumentException _) {
       // expected
     }
 
@@ -614,7 +614,7 @@ public class JPASettingServiceImplTest extends BaseTest {
     try {
       settingService.update(Context.GLOBAL, Scope.GLOBAL, "list", value -> "b");
       fail("A setting can't be changed under its lock inside an active transaction");
-    } catch (IllegalStateException e) {
+    } catch (IllegalStateException _) {
       // expected
     } finally {
       if (entityManager.getTransaction().isActive()) {

@@ -202,7 +202,7 @@ public class CacheSettingTest extends BaseTestCase {
     try {
       settingService.update(Context.GLOBAL, Scope.GLOBAL, "changed", value -> null);
       fail("A change can't store no value");
-    } catch (IllegalArgumentException e) {
+    } catch (IllegalArgumentException _) {
       // expected
     }
 
