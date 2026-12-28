@@ -41,6 +41,20 @@ public interface SettingsDAO extends GenericDAO<SettingsEntity, Long> {
    */
   List<String> getStoredValues(String contextType, String contextName, String scopeType, String scopeName, String key);
 
+  /**
+   * Stores the value of a setting that has a row, by an update of the row when
+   * the value differs from the stored one, whatever state the persistence
+   * context holds for the setting, then detaches it.
+   *
+   * @return false when the setting has no row, so that nothing is stored
+   */
+  boolean updateStoredValue(String contextType,
+                            String contextName,
+                            String scopeType,
+                            String scopeName,
+                            String key,
+                            String value);
+
   long countSettingsByNameAndValueAndScope(String scopeType, String scopeName, String key, String value);
 
   /**

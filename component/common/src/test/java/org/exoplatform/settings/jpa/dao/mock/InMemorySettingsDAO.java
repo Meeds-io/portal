@@ -80,6 +80,21 @@ public class InMemorySettingsDAO extends AbstractInMemoryDAO<SettingsEntity> imp
   }
 
   @Override
+  public boolean updateStoredValue(String contextType,
+                                   String contextName,
+                                   String scopeType,
+                                   String scopeName,
+                                   String key,
+                                   String value) {
+    SettingsEntity setting = getSettingByContextAndScopeAndKey(contextType, contextName, scopeType, scopeName, key);
+    if (setting == null) {
+      return false;
+    }
+    setting.setValue(value);
+    return true;
+  }
+
+  @Override
   public SettingsEntity reload(SettingsEntity setting) {
     return find(setting.getId());
   }

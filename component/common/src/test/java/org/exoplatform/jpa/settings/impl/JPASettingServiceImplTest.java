@@ -731,6 +731,57 @@ public class JPASettingServiceImplTest extends BaseTest {
   }
 
   /**
+   * The request that stored a value stores it again over the one that another
+   * node stored since, which it has read.
+   */
+  public void testSetStoresTheValueTheRequestStoredBeforeOverTheOneStoredSince() throws Exception {
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "key", SettingValue.create("first"));
+    storeFromAnotherNode("key", "second");
+    assertEquals("second", stored("key"));
+
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "key", SettingValue.create("first"));
+
+    assertEquals("first", stored("key"));
+  }
+
+  /**
+   * The request that read the settings of a scope reads the value it stores
+   * afterwards.
+   */
+  public void testARequestReadsTheValueItSetsOverTheOneItRead() {
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "key", SettingValue.create("first"));
+    assertEquals("first", readFromScope("key"));
+
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "key", SettingValue.create("second"));
+
+    assertEquals("second", readFromScope("key"));
+  }
+
+  /**
+   * A transaction that sets a value several times keeps the last one, for a
+   * setting that has a row as for a new one.
+   */
+  public void testATransactionKeepsTheLastValueItSets() {
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "key", SettingValue.create("first"));
+    EntityManager entityManager = getService(EntityManagerService.class).getEntityManager();
+    entityManager.getTransaction().begin();
+    try {
+      for (String key : new String[] { "key", "new" }) {
+        settingService.set(Context.GLOBAL, Scope.GLOBAL, key, SettingValue.create("second"));
+        settingService.set(Context.GLOBAL, Scope.GLOBAL, key, SettingValue.create("first"));
+      }
+      entityManager.getTransaction().commit();
+    } finally {
+      if (entityManager.getTransaction().isActive()) {
+        entityManager.getTransaction().rollback();
+      }
+    }
+
+    assertEquals("first", stored("key"));
+    assertEquals("first", stored("new"));
+  }
+
+  /**
    * After a refused replacement, the request that read the former value reads
    * the one that another node stored, and can store the former one again.
    */
@@ -897,6 +948,15 @@ public class JPASettingServiceImplTest extends BaseTest {
 
   private boolean replace(JPASettingServiceImpl service, String key, String expected, String value) {
     return service.replace(Context.GLOBAL, Scope.GLOBAL, key, SettingValue.create(expected), SettingValue.create(value));
+  }
+
+  private Object readFromScope(String key) {
+    return settingService.getSettingsByContextAndScope(Context.GLOBAL.getName(),
+                                                       Context.GLOBAL.getId(),
+                                                       Scope.GLOBAL.getName(),
+                                                       Scope.GLOBAL.getId())
+                         .get(key)
+                         .getValue();
   }
 
   private String stored(String key) {

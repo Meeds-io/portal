@@ -178,6 +178,51 @@ public class SettingsDAO extends GenericDAOJPAImpl<SettingsEntity, Long> impleme
 
   @ExoTransactional
   @Override
+  public boolean updateStoredValue(String contextType,
+                                   String contextName,
+                                   String scopeType,
+                                   String scopeName,
+                                   String key,
+                                   String value) {
+    TypedQuery<Object[]> query;
+    if (StringUtils.isBlank(scopeName)) {
+      query = getEntityManager().createNamedQuery("SettingsEntity.getIdAndValueByContextAndScopeWithNullNameAndKey",
+                                                  Object[].class);
+    } else {
+      query = getEntityManager().createNamedQuery("SettingsEntity.getIdAndValueByContextAndScopeAndKey", Object[].class)
+                                .setParameter("scopeName", scopeName);
+    }
+    List<Object[]> rows = query.setParameter("settingName", key)
+                               .setParameter("contextType", contextType)
+                               .setParameter("contextName", contextName)
+                               .setParameter("scopeType", scopeType)
+                               .getResultList();
+    if (rows.isEmpty()) {
+      return false;
+    } else if (rows.size() > 1) {
+      LOG.warn("Setting with name ={}, contextType = {}, contextName = {}, scopeType = {}, scopeName = {} is not unique",
+               key,
+               contextType,
+               contextName,
+               scopeType,
+               scopeName);
+    }
+    Long id = (Long) rows.get(0)[0];
+    EntityManager entityManager = getEntityManager();
+    if (!Objects.equals(rows.get(0)[1], value)) {
+      entityManager.createNamedQuery("SettingsEntity.updateValue")
+                   .setParameter("id", id)
+                   .setParameter("value", value)
+                   .executeUpdate();
+    }
+    // An entity that the request holds is not updated: the next read loads the
+    // row. The query above wrote first what this entity had not written yet
+    entityManager.detach(entityManager.getReference(SettingsEntity.class, id));
+    return true;
+  }
+
+  @ExoTransactional
+  @Override
   public long countSettingsByNameAndValueAndScope(String scopeType, String scopeName, String key, String value) {
     TypedQuery<Long> query;
     if (StringUtils.isBlank(scopeName)) {

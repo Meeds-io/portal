@@ -111,24 +111,20 @@ public class JPASettingServiceImpl implements SettingService {
         scopeEntity = settingScopeDAO.create(scopeEntity);
       }
 
-      SettingsEntity settingsEntity = null;
-      if (contextAndScopeFound) {
-        // If context or scope not found, the setting doesn't exist consequently
-        // So no need to request database for the setting
-        settingsEntity = settingsDAO.getSettingByContextAndScopeAndKey(context.getName(),
-                                                                       context.getId(),
-                                                                       scope.getName(),
-                                                                       scope.getId(),
-                                                                       key);
-      }
-      if (settingsEntity == null) {
+      // If context or scope not found, the setting doesn't exist consequently
+      // So no need to request database for the setting. The value is compared
+      // with the stored one, not with the one of an entity that the request holds
+      boolean stored = contextAndScopeFound && settingsDAO.updateStoredValue(context.getName(),
+                                                                             context.getId(),
+                                                                             scope.getName(),
+                                                                             scope.getId(),
+                                                                             key,
+                                                                             value.getValue().toString());
+      if (!stored) {
         settingsDAO.create(new SettingsEntity().setScope(scopeEntity)
                                                .setContext(contextEntity)
                                                .setName(key)
                                                .setValue(value.getValue().toString()));
-      } else {
-        settingsEntity.setValue(value.getValue().toString());
-        settingsDAO.update(settingsEntity);
       }
 
       // broadcast event
