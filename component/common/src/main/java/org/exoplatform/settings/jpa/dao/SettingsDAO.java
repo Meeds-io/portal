@@ -26,6 +26,7 @@ import org.exoplatform.services.log.Log;
 import org.exoplatform.settings.jpa.entity.SettingsEntity;
 
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.NoResultException;
 import jakarta.persistence.NonUniqueResultException;
 import jakarta.persistence.TypedQuery;
@@ -120,7 +121,14 @@ public class SettingsDAO extends GenericDAOJPAImpl<SettingsEntity, Long> impleme
   public SettingsEntity reload(SettingsEntity setting) {
     EntityManager entityManager = getEntityManager();
     entityManager.detach(setting);
-    return entityManager.find(SettingsEntity.class, setting.getId());
+    // A query of the setting's table alone: one statement reads and locks the
+    // row on every database, and answers nothing once the row is deleted
+    return entityManager.createNamedQuery("SettingsEntity.getById", SettingsEntity.class)
+                        .setParameter("id", setting.getId())
+                        .setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                        .getResultStream()
+                        .findFirst()
+                        .orElse(null);
   }
 
   @ExoTransactional

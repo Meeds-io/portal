@@ -44,7 +44,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 
+import org.hibernate.Session;
+import org.hibernate.stat.Statistics;
 import org.mockito.AdditionalAnswers;
 
 import org.exoplatform.commons.api.event.EventManager;
@@ -573,8 +576,8 @@ public class JPASettingServiceImplTest extends BaseTest {
   }
 
   /**
-   * Both calls read the stored value before either of them writes: one update
-   * of the row only applies.
+   * Both calls find the setting before either of them locks its row: one
+   * update of the row only applies.
    */
   @SuppressWarnings({ "unchecked", "rawtypes" })
   public void testReplaceStoresOneOfTwoConcurrentCallsExpectingTheSameValue() throws Exception {
@@ -582,9 +585,8 @@ public class JPASettingServiceImplTest extends BaseTest {
     CyclicBarrier meeting = new CyclicBarrier(2);
     SettingsDAO racingDao = mock(SettingsDAO.class, withSettings().defaultAnswer(AdditionalAnswers.delegatesTo(settingsDAO)));
     doAnswer(i -> {
-      SettingsEntity found = settingsDAO.reload(i.getArgument(0));
       meeting.await(10, TimeUnit.SECONDS);
-      return found;
+      return settingsDAO.reload(i.getArgument(0));
     }).when(racingDao).reload(any(SettingsEntity.class));
     JPASettingServiceImpl racingService = new JPASettingServiceImpl(racingDao,
                                                                      contextDAO,
@@ -608,6 +610,48 @@ public class JPASettingServiceImplTest extends BaseTest {
       assertEquals(first ? "a" : "b", stored("key"));
     } finally {
       executor.shutdownNow();
+    }
+  }
+
+  /**
+   * A database may compare text ignoring the case, accents and trailing spaces,
+   * as MySQL does: a call that looks the setting up while another one replaces
+   * its value by one that only such a difference tells apart is refused.
+   */
+  public void testReplaceHoldsTheRowFromItsComparisonToItsUpdate() throws Exception {
+    assertSecondReplaceIsRefused("case", "Node");
+    assertSecondReplaceIsRefused("accent", "n\u00f2de");
+    assertSecondReplaceIsRefused("space", "node ");
+  }
+
+  /**
+   * The value that replace compares is read from a locked row, by one statement,
+   * so that no other transaction writes or deletes it between the read and the
+   * update.
+   */
+  public void testTheReadBeforeAReplaceLocksTheRow() {
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "key", SettingValue.create("first"));
+    EntityManager entityManager = getService(EntityManagerService.class).getEntityManager();
+    entityManager.getTransaction().begin();
+    try {
+      SettingsEntity setting = settingsDAO.getSettingByContextAndScopeAndKey(Context.GLOBAL.getName(),
+                                                                             Context.GLOBAL.getId(),
+                                                                             Scope.GLOBAL.getName(),
+                                                                             Scope.GLOBAL.getId(),
+                                                                             "key");
+
+      Statistics statistics = entityManager.unwrap(Session.class).getSessionFactory().getStatistics();
+      boolean enabled = statistics.isStatisticsEnabled();
+      statistics.setStatisticsEnabled(true);
+      long statements = statistics.getPrepareStatementCount();
+      SettingsEntity locked = settingsDAO.reload(setting);
+      statements = statistics.getPrepareStatementCount() - statements;
+      statistics.setStatisticsEnabled(enabled);
+
+      assertEquals(1, statements);
+      assertEquals(LockModeType.PESSIMISTIC_WRITE, entityManager.getLockMode(locked));
+    } finally {
+      entityManager.getTransaction().rollback();
     }
   }
 
@@ -786,6 +830,69 @@ public class JPASettingServiceImplTest extends BaseTest {
     CacheService cacheService = mock(CacheService.class);
     when(cacheService.getCacheInstance(anyString())).thenReturn(new ConcurrentFIFOExoCache<>("commons.SettingService", 10));
     return new CacheSettingServiceImpl(settingService, cacheService);
+  }
+
+  /**
+   * Two calls expect "node": the first one waits, its row read, while the
+   * second one looks the setting up. A second call that reads the row before
+   * the first one commits writes after it.
+   */
+  private void assertSecondReplaceIsRefused(String key, String replacement) throws Exception {
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, key, SettingValue.create("node"));
+    CountDownLatch firstHasCompared = new CountDownLatch(1);
+    CountDownLatch secondHasRead = new CountDownLatch(1);
+    CountDownLatch firstHasReplaced = new CountDownLatch(1);
+    SettingsDAO firstDao = mock(SettingsDAO.class, withSettings().defaultAnswer(AdditionalAnswers.delegatesTo(settingsDAO)));
+    doAnswer(i -> {
+      firstHasCompared.countDown();
+      // the second call reads the row now, unless the first one holds it
+      secondHasRead.await(2, TimeUnit.SECONDS);
+      return settingsDAO.replaceValue(i.getArgument(0), i.getArgument(1), i.getArgument(2));
+    }).when(firstDao).replaceValue(any(SettingsEntity.class), anyString(), anyString());
+    SettingsDAO secondDao = mock(SettingsDAO.class, withSettings().defaultAnswer(AdditionalAnswers.delegatesTo(settingsDAO)));
+    doAnswer(i -> {
+      SettingsEntity found = settingsDAO.reload(i.getArgument(0));
+      secondHasRead.countDown();
+      return found;
+    }).when(secondDao).reload(any(SettingsEntity.class));
+    doAnswer(i -> {
+      firstHasReplaced.await(10, TimeUnit.SECONDS);
+      return settingsDAO.replaceValue(i.getArgument(0), i.getArgument(1), i.getArgument(2));
+    }).when(secondDao).replaceValue(any(SettingsEntity.class), anyString(), anyString());
+    JPASettingServiceImpl firstService = serviceOn(firstDao);
+    JPASettingServiceImpl secondService = serviceOn(secondDao);
+
+    ExecutorService executor = Executors.newFixedThreadPool(2);
+    try {
+      Future<Boolean> first = executor.submit(() -> {
+        ExoContainerContext.setCurrentContainer(getContainer());
+        try {
+          return replace(firstService, key, "node", replacement);
+        } finally {
+          firstHasReplaced.countDown();
+        }
+      });
+      assertTrue(firstHasCompared.await(10, TimeUnit.SECONDS));
+      Future<Boolean> second = executor.submit(() -> {
+        ExoContainerContext.setCurrentContainer(getContainer());
+        return replace(secondService, key, "node", "other");
+      });
+
+      assertTrue(first.get(30, TimeUnit.SECONDS));
+      assertFalse(second.get(30, TimeUnit.SECONDS));
+      assertEquals(replacement, stored(key));
+    } finally {
+      executor.shutdownNow();
+    }
+  }
+
+  @SuppressWarnings({ "unchecked", "rawtypes" })
+  private JPASettingServiceImpl serviceOn(SettingsDAO dao) {
+    return new JPASettingServiceImpl(dao,
+                                     contextDAO,
+                                     scopeDAO,
+                                     (EventManagerImpl) getService(EventManager.class),
+                                     null);
   }
 
   private boolean replace(JPASettingServiceImpl service, String key, String expected, String value) {

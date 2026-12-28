@@ -190,9 +190,10 @@ public class JPASettingServiceImpl implements SettingService {
   /**
    * {@inheritDoc}
    * <p>
-   * The database decides, by one update of the setting's row that applies only
-   * while the row holds the expected value: of the calls that expect the same
-   * value, on any node of the cluster, one replaces it.
+   * The database decides: the setting's row is locked, its value compared with
+   * the expected one as text, case sensitively, and replaced, in one
+   * transaction. Of the calls that expect the same value, on any node of the
+   * cluster, one replaces it.
    * <p>
    * A row that holds no value reads as an empty text and is never replaced, as
    * the database finds no value in it that equals the expected one.
@@ -484,10 +485,12 @@ public class JPASettingServiceImpl implements SettingService {
                                                                            scope.getId(),
                                                                            key);
     if (setting != null) {
-      // The persistence context of the request may hold an older state of it
+      // The persistence context of the request may hold an older state of it,
+      // and the row stays locked until the commit
       setting = settingsDAO.reload(setting);
     }
-    // The database may compare text ignoring the case, this comparison does not
+    // The database may compare text ignoring the case, this comparison does not:
+    // as the row is locked, the value compared is the one the update writes over
     return setting != null && expectedValue.equals(setting.getValue())
         && settingsDAO.replaceValue(setting, expectedValue, value);
   }

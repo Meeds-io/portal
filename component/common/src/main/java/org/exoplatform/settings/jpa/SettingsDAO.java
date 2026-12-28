@@ -45,7 +45,8 @@ public interface SettingsDAO extends GenericDAO<SettingsEntity, Long> {
 
   /**
    * Reads a setting from the database again, whatever state the persistence
-   * context holds for it.
+   * context holds for it, and locks its row until the transaction ends, so
+   * that no other transaction writes it in between.
    *
    * @param setting the setting to read again
    * @return the stored setting, or null when its row does not exist anymore

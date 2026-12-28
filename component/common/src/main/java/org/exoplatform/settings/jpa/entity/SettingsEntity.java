@@ -86,7 +86,8 @@ import jakarta.persistence.Table;
         "AND s.context.name= :contextName "),
     @NamedQuery(name = "SettingsEntity.replaceValue", query = "UPDATE SettingsEntity s SET s.value = :value " +
         "WHERE s.id = :id " +
-        "AND s.value = :expectedValue")
+        "AND s.value = :expectedValue"),
+    @NamedQuery(name = "SettingsEntity.getById", query = "SELECT s FROM SettingsEntity s WHERE s.id = :id")
 })
 public class SettingsEntity {
   @Id
