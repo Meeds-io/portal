@@ -43,9 +43,11 @@ import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import org.exoplatform.commons.utils.ListAccess;
+import org.exoplatform.container.ExoContainerContext;
 import org.exoplatform.portal.config.UserACL;
 import org.exoplatform.portal.rest.model.GroupRestEntity;
 import org.exoplatform.portal.rest.model.MembershipRestEntity;
+import org.exoplatform.portal.rest.model.NestedGroupRestEntity;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 import org.exoplatform.services.organization.*;
@@ -55,6 +57,8 @@ import org.exoplatform.services.organization.search.GroupSearchService;
 import org.exoplatform.services.rest.resource.ResourceContainer;
 import org.exoplatform.services.security.ConversationState;
 import org.exoplatform.services.security.Identity;
+
+import io.meeds.portal.plugin.GroupMembersCountPlugin;
 
 
 @Path("v1/groups")
@@ -789,7 +793,10 @@ public class GroupRestResourcesV1 implements ResourceContainer {
                                   int limit,
                                   @Parameter(description = "Return total size")
                                   @QueryParam("returnSize")
-                                  boolean returnSize) throws Exception {
+                                  boolean returnSize,
+                                  @Parameter(description = "Return the number of members of each nested group, for the groups the current user can count the members of")
+                                  @QueryParam("returnMembersCount")
+                                  boolean returnMembersCount) throws Exception {
 
     offset = Math.max(offset, DEFAULT_OFFSET);
     limit = limit > 0 ? limit : DEFAULT_LIMIT;
@@ -810,25 +817,56 @@ public class GroupRestResourcesV1 implements ResourceContainer {
                                                      .sorted(String.CASE_INSENSITIVE_ORDER)
                                                      .toList();
     int totalSize = nestedGroupIds.size();
-    List<GroupRestEntity> groupRestEntities = nestedGroupIds.stream()
-                                                            .skip(offset)
-                                                            .limit(limit)
-                                                            .map(id -> {
-                                                              try {
-                                                                return organizationService.getGroupHandler().findGroupById(id);
-                                                              } catch (Exception e) {
-                                                                LOG.debug("Error retrieving nested group with id {} of parent group {}",
-                                                                          id,
-                                                                          groupId,
-                                                                          e);
-                                                                return null;
-                                                              }
-                                                            })
-                                                            .filter(Objects::nonNull)
-                                                            .map(GroupRestEntity::new)
-                                                            .toList();
+    List<Group> nestedGroups = nestedGroupIds.stream()
+                                             .skip(offset)
+                                             .limit(limit)
+                                             .map(id -> {
+                                               try {
+                                                 return organizationService.getGroupHandler().findGroupById(id);
+                                               } catch (Exception e) {
+                                                 LOG.debug("Error retrieving nested group with id {} of parent group {}",
+                                                           id,
+                                                           groupId,
+                                                           e);
+                                                 return null;
+                                               }
+                                             })
+                                             .filter(Objects::nonNull)
+                                             .toList();
+    List<GroupRestEntity> groupRestEntities = returnMembersCount ? toEntitiesWithMembersCount(nestedGroups)
+                                                                 : nestedGroups.stream().map(GroupRestEntity::new).toList();
     CollectionEntity<GroupRestEntity> result = new CollectionEntity<>(groupRestEntities, offset, limit, returnSize ? totalSize : 0);
     return Response.ok(result).build();
+  }
+
+  private List<GroupRestEntity> toEntitiesWithMembersCount(List<Group> groups) {
+    Map<String, Long> membersCounts = countMembers(groups.stream().map(Group::getId).toList());
+    return groups.stream()
+                 .<GroupRestEntity> map(group -> new NestedGroupRestEntity(group, membersCounts.get(group.getId())))
+                 .toList();
+  }
+
+  /**
+   * @param groupIds the groups of the answered page
+   * @return the number of members of the groups the current user is given one
+   *         for, empty when nothing counts them or the count fails
+   */
+  private Map<String, Long> countMembers(List<String> groupIds) {
+    if (groupIds.isEmpty()) {
+      return Collections.emptyMap();
+    }
+    try {
+      GroupMembersCountPlugin membersCountPlugin = ExoContainerContext.getService(GroupMembersCountPlugin.class);
+      if (membersCountPlugin == null) {
+        return Collections.emptyMap();
+      }
+      Map<String, Long> membersCounts = membersCountPlugin.countMembers(groupIds,
+                                                                       ConversationState.getCurrent().getIdentity());
+      return membersCounts == null ? Collections.emptyMap() : membersCounts;
+    } catch (Exception e) {
+      LOG.warn("Error counting the members of groups {}", groupIds, e);
+      return Collections.emptyMap();
+    }
   }
 
   private void buildTree(List<GroupRestEntity> rootGroups,
