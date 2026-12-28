@@ -174,6 +174,17 @@ public class EmailLayoutTest {
   }
 
   @Test
+  public void testIsWebLinkAcceptsOnlyAnHttpAddressALinkCanPointTo() {
+    for (String good : new String[] { "https://a.example/e?x=1&y=2", "HTTP://a.example", "http://localhost:8080" }) {
+      assertTrue(good, EmailLayout.isWebLink(good));
+    }
+    for (String bad : new String[] { null, "", "https:", "a.example", "/relative", "mailto:a@b.example", "javascript:alert(1)",
+        "https://my platform.example", "https://a.example/\"", "https://a.example/<b>" }) {
+      assertFalse(bad, EmailLayout.isWebLink(bad));
+    }
+  }
+
+  @Test
   public void testEntityLinkEscapesTheNameAndOnlyLinksSafeAddresses() {
     String link = EmailLayout.entityLink("<b>Sprint</b> & co", "https://a.example/e?x=1&y=2");
     assertTrue(link, link.startsWith("<a href=\"https://a.example/e?x=1&amp;y=2\"") && link.contains("font-weight:bold"));

@@ -296,26 +296,26 @@ public class PasswordRecoveryServiceImpl implements PasswordRecoveryService {
     redirectUrl.append("/on-boarding");
     redirectUrl.append("?lang=" + I18N.toTagIdentifier(locale));
     redirectUrl.append("&token=" + tokenId);
-    String emailBody = buildOnboardingEmailBody(user,
-                                                bundle,
-                                                redirectUrl.toString(),
-                                                message,
-                                                onboardingTokenService.getValidityMillis());
-    String emailSubject = bundle.getString("onboarding.email.header") + " " + brandingService.getCompanyName();
-    String senderName = MailUtils.getSenderName();
-    String from = MailUtils.getSenderEmail();
-    if (senderName != null && !senderName.trim().isEmpty()) {
-      from = senderName + " <" + from + ">";
-    }
-
-    Message mail = new Message();
-    mail.setFrom(from);
-    mail.setTo(user.getEmail());
-    mail.setSubject(emailSubject);
-    mail.setBody(emailBody);
-    mail.setMimeType("text/html");
-
     try {
+      String emailBody = buildOnboardingEmailBody(user,
+                                                  bundle,
+                                                  redirectUrl.toString(),
+                                                  message,
+                                                  onboardingTokenService.getValidityMillis());
+      String emailSubject = bundle.getString("onboarding.email.header") + " " + brandingService.getCompanyName();
+      String senderName = MailUtils.getSenderName();
+      String from = MailUtils.getSenderEmail();
+      if (senderName != null && !senderName.trim().isEmpty()) {
+        from = senderName + " <" + from + ">";
+      }
+
+      Message mail = new Message();
+      mail.setFrom(from);
+      mail.setTo(user.getEmail());
+      mail.setSubject(emailSubject);
+      mail.setBody(emailBody);
+      mail.setMimeType("text/html");
+
       mailService.sendMessage(mail);
     } catch (Exception ex) {
       log.error("Failure to send onboarding email", ex);
@@ -629,23 +629,23 @@ public class PasswordRecoveryServiceImpl implements PasswordRecoveryService {
     url.append(container.getPortalContext().getContextPath());
     url.append(getPasswordRecoverURL(tokenId, I18N.toTagIdentifier(locale)));
 
-    String emailBody = buildRecoverEmailBody(user, bundle, url.toString());
-    String emailSubject = getEmailSubject(user, bundle);
-
-    String senderName = MailUtils.getSenderName();
-    String from = MailUtils.getSenderEmail();
-    if (senderName != null && !senderName.trim().isEmpty()) {
-      from = senderName + " <" + from + ">";
-    }
-
-    Message message = new Message();
-    message.setFrom(from);
-    message.setTo(user.getEmail());
-    message.setSubject(emailSubject);
-    message.setBody(emailBody);
-    message.setMimeType("text/html");
-
     try {
+      String emailBody = buildRecoverEmailBody(user, bundle, url.toString());
+      String emailSubject = getEmailSubject(user, bundle);
+
+      String senderName = MailUtils.getSenderName();
+      String from = MailUtils.getSenderEmail();
+      if (senderName != null && !senderName.trim().isEmpty()) {
+        from = senderName + " <" + from + ">";
+      }
+
+      Message message = new Message();
+      message.setFrom(from);
+      message.setTo(user.getEmail());
+      message.setSubject(emailSubject);
+      message.setBody(emailBody);
+      message.setMimeType("text/html");
+
       mailService.sendMessage(message);
     } catch (Exception ex) {
       log.error("Failure to send recover password email", ex);
@@ -657,7 +657,8 @@ public class PasswordRecoveryServiceImpl implements PasswordRecoveryService {
 
   /**
    * Warns, outside development mode, when the links of the mails use the default
-   * address, or when the configured one does not start with http:// or https://
+   * address, or when the configured one is not an http or https address that a
+   * link of an email can point to
    */
   private void warnAboutConfiguredDomain() {
     if (PropertyManager.isDevelopping()) {
@@ -667,9 +668,10 @@ public class PasswordRecoveryServiceImpl implements PasswordRecoveryService {
     if (DEFAULT_DOMAIN_URL.equals(domain)) {
       log.warn("The links of the mails use {}, as the property exo.base.url is not set to the platform's address. "
           + "Set it to the address the users reach the platform at.", DEFAULT_DOMAIN_URL);
-    } else if (!domain.matches("(?i)https?://.*")) {
+    } else if (!EmailLayout.isWebLink(domain)) {
       log.warn("The property exo.base.url is set to {}, which is not a full address. "
-          + "Start it with http:// or https://, else the password recovery, account and invitation mails are not sent.", domain);
+          + "Start it with http:// or https:// and leave no space, quote, < or > in it, "
+          + "else the password recovery, account and invitation mails are not sent.", domain);
     }
   }
 

@@ -648,16 +648,37 @@ public class PasswordRecoveryServiceImplTest {
   }
 
   @Test
+  public void testRecoverPasswordEmailIsNotSentWhenNoLinkCanStartWithTheAddress() {
+    for (String value : new String[] { "intranet.mycompany.com", "https://my platform.example" }) {
+      assertFalse(value, sendRecoverPasswordEmail(value));
+    }
+
+    verifyNoInteractions(mailService);
+  }
+
+  @Test
+  public void testOnboardingEmailIsNotSentWhenNoLinkCanStartWithItsAddress() {
+    for (String value : new String[] { "intranet.mycompany.com", "https://my platform.example" }) {
+      assertFalse(value,
+                  passwordRecoveryService.sendOnboardingEmail(user(), Locale.ENGLISH, new StringBuilder(value)));
+    }
+
+    verifyNoInteractions(mailService);
+  }
+
+  @Test
   public void testWarnsWhenTheAddressIsNotAFullOne() {
     setSystemProperty(PropertyManager.DEVELOPING, "false");
-    setSystemProperty(PasswordRecoveryServiceImpl.CONFIGURED_DOMAIN_URL_KEY, "intranet.mycompany.com");
-    Log logger = mock(Log.class);
-    PasswordRecoveryServiceImpl.log = logger;
+    for (String value : new String[] { "intranet.mycompany.com", "https://my platform.example" }) {
+      setSystemProperty(PasswordRecoveryServiceImpl.CONFIGURED_DOMAIN_URL_KEY, value);
+      Log logger = mock(Log.class);
+      PasswordRecoveryServiceImpl.log = logger;
 
-    newPasswordRecoveryService();
+      newPasswordRecoveryService();
 
-    verify(logger).warn(argThat((String message) -> message.contains("exo.base.url") && message.contains("not a full address")),
-                        eq("intranet.mycompany.com"));
+      verify(logger).warn(argThat((String message) -> message.contains("exo.base.url") && message.contains("not a full address")),
+                          eq(value));
+    }
   }
 
   @Test
@@ -689,6 +710,21 @@ public class PasswordRecoveryServiceImplTest {
   }
 
   private void assertRecoverLinkStartsWith(String configuredAddress, String expectedAddress) throws Exception {
+    clearInvocations(mailService);
+    try (MockedStatic<MailUtils> mailUtils = Mockito.mockStatic(MailUtils.class)) {
+      mailUtils.when(MailUtils::getSenderName).thenReturn("Acme");
+      mailUtils.when(MailUtils::getSenderEmail).thenReturn("noreply@acme.example");
+      assertTrue(sendRecoverPasswordEmail(configuredAddress));
+    }
+
+    ArgumentCaptor<Message> sent = ArgumentCaptor.forClass(Message.class);
+    verify(mailService).sendMessage(sent.capture());
+    String body = sent.getValue().getBody();
+    assertTrue(body, body.contains("href=\"" + expectedAddress + "/portal/forgot-password?token=rec.tok&amp;lang=en\""));
+    assertFalse(body, body.contains("other.example"));
+  }
+
+  private boolean sendRecoverPasswordEmail(String configuredAddress) {
     setSystemProperty(PasswordRecoveryServiceImpl.CONFIGURED_DOMAIN_URL_KEY, configuredAddress);
     ResourceBundle withSubject = new ResourceBundle() {
       {
@@ -717,22 +753,12 @@ public class PasswordRecoveryServiceImplTest {
     when(portalContext.getContextPath()).thenReturn("/portal");
     PortalContainer container = mock(PortalContainer.class);
     when(container.getPortalContext()).thenReturn(portalContext);
-    clearInvocations(mailService);
 
-    try (MockedStatic<MailUtils> mailUtils = Mockito.mockStatic(MailUtils.class);
-        MockedStatic<PortalContainer> portal = Mockito.mockStatic(PortalContainer.class)) {
-      mailUtils.when(MailUtils::getSenderName).thenReturn("Acme");
-      mailUtils.when(MailUtils::getSenderEmail).thenReturn("noreply@acme.example");
+    try (MockedStatic<PortalContainer> portal = Mockito.mockStatic(PortalContainer.class)) {
       portal.when(() -> PortalContainer.getCurrentInstance(servletContext)).thenReturn(container);
 
-      assertTrue(passwordRecoveryService.sendRecoverPasswordEmail(user(), Locale.ENGLISH, request));
+      return passwordRecoveryService.sendRecoverPasswordEmail(user(), Locale.ENGLISH, request);
     }
-
-    ArgumentCaptor<Message> sent = ArgumentCaptor.forClass(Message.class);
-    verify(mailService).sendMessage(sent.capture());
-    String body = sent.getValue().getBody();
-    assertTrue(body, body.contains("href=\"" + expectedAddress + "/portal/forgot-password?token=rec.tok&amp;lang=en\""));
-    assertFalse(body, body.contains("other.example"));
   }
 
   private PasswordRecoveryServiceImpl newPasswordRecoveryService() {
