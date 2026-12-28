@@ -232,8 +232,8 @@ public class PortalDataMapper {
   }
 
   /**
-   * @return the given width or height, or null when it holds a double quote or a
-   *         text that is not part of a size, in any case
+   * @return the given width or height, or null when it holds a double quote or
+   *         {@code javascript:}, in any case
    */
   private static String getDisplayedSize(String size) {
     return StringUtils.contains(size, '"') || StringUtils.containsIgnoreCase(size, "javascript:") ? null : size;
