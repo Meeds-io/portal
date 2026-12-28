@@ -39,6 +39,7 @@ import org.exoplatform.portal.mop.rest.model.UserNodeRestEntity;
 import org.exoplatform.portal.mop.service.DescriptionService;
 import org.exoplatform.portal.mop.service.LayoutService;
 import org.exoplatform.portal.mop.service.NavigationService;
+import org.exoplatform.services.resources.LocaleConfigService;
 import org.exoplatform.services.security.Identity;
 import org.exoplatform.services.security.IdentityRegistry;
 import org.exoplatform.services.security.MembershipEntry;
@@ -206,6 +207,24 @@ public class UserPortalTest extends AbstractConfigTest {
                          .getChild("foo");
     assertNull(userNode.getResolvedDescription());
     assertEquals("Bar", userNode.getResolvedLabel());
+
+    // a user whose language stores a name and no description reads the default language's
+    Locale defaultLocale = getContainer().getComponentInstanceOfType(LocaleConfigService.class)
+                                         .getDefaultLocaleConfig()
+                                         .getLocale();
+    Locale userLocale = Locale.ENGLISH.equals(defaultLocale) ? Locale.GERMAN : Locale.ENGLISH;
+    descriptionService.setDescriptions(foo.getId(),
+                                       Map.of(userLocale, new State("Bar", null), defaultLocale, new State("Truc", "Équipes")));
+    restartTransaction();
+    UserPortalImpl otherUserPortal = (UserPortalImpl) portalConfigService.getUserPortalConfig("classic", "root", userLocale)
+                                                                         .getUserPortal();
+    userNode = otherUserPortal.getNode(otherUserPortal.getNavigation(TEST_USER_PORTAL_SITE_KEY),
+                                       Scope.ALL,
+                                       UserNodeFilterConfig.builder().build(),
+                                       null)
+                              .getChild("foo");
+    assertEquals("Bar", userNode.getResolvedLabel());
+    assertEquals("Équipes", userNode.getResolvedDescription());
   }
 
   private void createTestedNavigation() {

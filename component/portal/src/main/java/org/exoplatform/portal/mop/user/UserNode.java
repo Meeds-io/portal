@@ -33,6 +33,8 @@ import org.exoplatform.portal.mop.navigation.NodeContext;
 import org.exoplatform.portal.mop.navigation.NodeState;
 import org.exoplatform.portal.mop.page.PageKey;
 import org.exoplatform.portal.mop.storage.DescriptionStorage;
+import org.exoplatform.services.resources.LocaleConfig;
+import org.exoplatform.services.resources.LocaleConfigService;
 import org.exoplatform.services.resources.ResourceBundleService;
 
 import org.gatein.common.util.EmptyResourceBundle;
@@ -215,8 +217,8 @@ public class UserNode {
 
   /**
    * @return the node's description in the user's language, else in the
-   *         portal's, as stored beside its translated labels; null when none
-   *         is stored
+   *         platform's default language, as stored beside its translated
+   *         labels; null when neither stores one
    */
   public String getResolvedDescription() {
     String id = context.getId();
@@ -224,9 +226,16 @@ public class UserNode {
       return null;
     }
     DescriptionStorage descriptionStorage = ExoContainerContext.getService(DescriptionStorage.class);
-    org.exoplatform.portal.mop.State state = descriptionStorage.resolveDescription(id,
-                                                                                  owner.navigation.portal.getLocale(),
-                                                                                  owner.navigation.portal.getUserLocale());
+    String description = resolveDescription(descriptionStorage, id, owner.navigation.portal.getUserLocale());
+    if (description == null) {
+      LocaleConfig defaultLocaleConfig = ExoContainerContext.getService(LocaleConfigService.class).getDefaultLocaleConfig();
+      description = defaultLocaleConfig == null ? null : resolveDescription(descriptionStorage, id, defaultLocaleConfig.getLocale());
+    }
+    return description;
+  }
+
+  private String resolveDescription(DescriptionStorage descriptionStorage, String id, Locale locale) {
+    org.exoplatform.portal.mop.State state = locale == null ? null : descriptionStorage.resolveDescription(id, locale);
     return state == null || StringUtils.isBlank(state.getDescription()) ? null : state.getDescription();
   }
 
