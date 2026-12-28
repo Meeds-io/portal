@@ -62,17 +62,18 @@ public class PortalDataMapper {
 
   public static final String SITE_LAYOUT_TEMPLATE = "system:/groovy/portal/webui/container/UISiteLayout.gtmpl";
 
-  protected static final Log log                  = ExoLogger.getLogger("portal:PortalDataMapper");
+  /** What a page container is displayed with when it has no template to display */
+  public static final String DEFAULT_CONTAINER_TEMPLATE = "system:/groovy/portal/webui/container/UIContainer.gtmpl";
 
-  /** What a page container is displayed with instead of its own template */
-  static final String DEFAULT_CONTAINER_TEMPLATE = "system:/groovy/portal/webui/container/UIContainer.gtmpl";
+  protected static final Log log                  = ExoLogger.getLogger("portal:PortalDataMapper");
 
   /**
    * The template addresses a page container keeps: a {@code .gtmpl} path with
    * the {@code system:}, {@code war:}, {@code app:}, {@code jar:} or no prefix.
-   * The path isn't empty and doesn't start with a space, holds no control nor
-   * format character, no line separator, none of {@code \ : % ; ? #} and no
-   * {@code ..}
+   * The path isn't empty and doesn't start with a space, holds no character of
+   * the Unicode category C (control, format, unpaired surrogate, private-use or
+   * unassigned), no line nor paragraph separator, none of {@code \ : % ; ? #}
+   * and no {@code ..}
    */
   private static final Pattern ACCEPTED_ADDRESS =
       Pattern.compile("(?!.*\\.\\.)(?:(?:system|war|app|jar):)?(?!\\s)[^\\p{C}\\p{Zl}\\p{Zp}\\\\:%;?#]+\\.gtmpl");

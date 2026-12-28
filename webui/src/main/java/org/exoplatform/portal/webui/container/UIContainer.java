@@ -94,12 +94,13 @@ public class UIContainer extends UIPortalComponent {
 
   /**
    * The template set on the container is displayed when the resolver of its
-   * prefix finds its file
+   * prefix finds its file. A blank one leaves the component its own template,
+   * and a component that has none takes the default container template
    */
   @Override
   public String getTemplate() {
     if (StringUtils.isBlank(template)) {
-      return super.getTemplate();
+      return StringUtils.defaultIfBlank(super.getTemplate(), PortalDataMapper.DEFAULT_CONTAINER_TEMPLATE);
     }
     return PortalDataMapper.getDisplayedTemplate(template, logReference == null ? "with id '" + getId() + "'" : logReference);
   }

@@ -35,6 +35,7 @@ import java.net.MalformedURLException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -234,6 +235,16 @@ public class ContainerAcceptedTemplateTest {
     PortalDataMapper.toUIContainer(uiContainer, model(""));
 
     assertEquals("system:/groovy/portal/webui/container/UISimpleColumnContainer.gtmpl", uiContainer.getTemplate());
+  }
+
+  @Test
+  public void testBlankTemplateOfAComponentWithoutOneDisplaysTheChildren() throws Exception {
+    for (String template : Arrays.asList("", null)) {
+      output.getBuffer().setLength(0);
+      Container model = model(DEFAULT_TEMPLATE, model(template, model("system:/groovy/shipped.gtmpl")));
+
+      assertEquals("[[shipped]]", display(model));
+    }
   }
 
   @Test
