@@ -91,9 +91,13 @@ public class Argon2IdPasswordEncoder extends HashingEncoder implements TwoStepCr
                                               new Semaphore(Math.max(2, Runtime.getRuntime().availableProcessors()), true);
 
   /**
-   * How long a hash waits for its turn, in milliseconds
+   * How long a hash waits for its turn, in milliseconds. One hash takes 0.11 to
+   * 0.14 s of processor, and the 200 request threads of Tomcat's default bound
+   * the sign-ins that wait at once: on one processor, the last of them waits
+   * about 28 s. The wait stays under the 60 s that a reverse proxy usually gives
+   * a request
    */
-  static final long               HASH_WAIT_TIMEOUT                                 = 10000L;
+  static final long               HASH_WAIT_TIMEOUT                                 = 45000L;
 
   private final Semaphore         hashPermits;
 

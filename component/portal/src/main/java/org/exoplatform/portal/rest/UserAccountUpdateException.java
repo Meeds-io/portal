@@ -20,8 +20,9 @@ package org.exoplatform.portal.rest;
 
 /**
  * An update the store did not complete as requested. Its message is the code
- * a client reads: {@link UserAccountService#USER_PASSWORD_NOT_STORED} and
- * {@link UserAccountService#USER_PASSWORD_NOT_VERIFIABLE} when the password
+ * a client reads: {@link UserAccountService#USER_PASSWORD_NOT_STORED},
+ * {@link UserAccountService#USER_PASSWORD_NOT_VERIFIABLE} and
+ * {@link UserAccountService#USER_PASSWORD_NOT_CHECKED} when the password
  * change could not be proven and nothing else was written,
  * {@link UserAccountService#USER_UPDATE_INCOMPLETE} when the read-back after
  * the writes found a field other than requested.

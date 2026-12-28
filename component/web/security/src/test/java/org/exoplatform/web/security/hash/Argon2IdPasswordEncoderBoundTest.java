@@ -55,6 +55,17 @@ public class Argon2IdPasswordEncoderBoundTest {
 
   private Semaphore        permits = new Semaphore(PERMITS, true);
 
+  /**
+   * On one processor, where one hash takes up to 0.14 s, the sign-ins that the
+   * 200 request threads of Tomcat's default let wait at once all get their turn
+   * within the wait, which ends before a reverse proxy's usual 60 s
+   */
+  @Test
+  public void testDefaultWaitServesTheRequestThreadsOnOneProcessor() {
+    assertTrue(Argon2IdPasswordEncoder.HASH_WAIT_TIMEOUT > 200 * 140);
+    assertTrue(Argon2IdPasswordEncoder.HASH_WAIT_TIMEOUT < 60000);
+  }
+
   @Test
   public void testDefaultBoundIsFairAndSizedOnTheProcessors() {
     assertTrue(Argon2IdPasswordEncoder.HASH_PERMITS.isFair());

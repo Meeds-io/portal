@@ -319,9 +319,9 @@ public class UserRestResourcesV1 implements ResourceContainer {
               + " EMAIL:EXTERNAL_STORE"),
           @ApiResponse(responseCode = "404", description = "Unknown user"),
           @ApiResponse(responseCode = "403", description = "User not administrator, or the session has not been confirmed with a one-time password: OTP_REQUIRED"),
-          @ApiResponse(responseCode = "500", description = "The update could not be proven: USER:PASSWORD_NOT_STORED or"
-              + " USER:PASSWORD_NOT_VERIFIABLE, nothing written after the password; USER:UPDATE_INCOMPLETE, a field read back"
-              + " other than requested"),
+          @ApiResponse(responseCode = "500", description = "The update could not be proven: USER:PASSWORD_NOT_STORED,"
+              + " USER:PASSWORD_NOT_VERIFIABLE or USER:PASSWORD_NOT_CHECKED, nothing written after the password;"
+              + " USER:UPDATE_INCOMPLETE, a field read back other than requested"),
       }
   )
   public Response updateUser(@Context HttpServletRequest request,
