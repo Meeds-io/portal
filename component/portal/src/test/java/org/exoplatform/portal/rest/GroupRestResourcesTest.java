@@ -30,11 +30,14 @@ import static org.mockito.Mockito.when;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.exoplatform.commons.utils.ListAccess;
 import org.exoplatform.portal.config.UserACL;
 import org.exoplatform.portal.rest.model.GroupRestEntity;
+import org.exoplatform.portal.rest.model.NestedGroupRestEntity;
 import org.exoplatform.portal.rest.services.BaseRestServicesTestCase;
 import org.exoplatform.services.organization.Group;
 import org.exoplatform.services.organization.GroupHandler;
@@ -43,10 +46,15 @@ import org.exoplatform.services.organization.NestedMembership;
 import org.exoplatform.services.organization.OrganizationService;
 import org.exoplatform.services.organization.search.GroupSearchService;
 import org.exoplatform.services.rest.impl.ContainerResponse;
+import org.exoplatform.services.security.ConversationState;
+
+import io.meeds.portal.plugin.GroupMembersCountPlugin;
 
 public class GroupRestResourcesTest extends BaseRestServicesTestCase {
 
   private static final String PARENT_GROUP_ID = "/company";
+
+  private static final String SECOND_MEMBERS_COUNTER = "secondMembersCounter";
 
   private static final String ADMIN           = "admin";
 
@@ -90,6 +98,8 @@ public class GroupRestResourcesTest extends BaseRestServicesTestCase {
     getContainer().unregisterComponent("org.exoplatform.services.organization.OrganizationService");
     getContainer().unregisterComponent("org.exoplatform.services.organization.search.GroupSearchService");
     getContainer().unregisterComponent("org.exoplatform.portal.config.UserACL");
+    getContainer().unregisterComponent(GroupMembersCountPlugin.class.getName());
+    getContainer().unregisterComponent(SECOND_MEMBERS_COUNTER);
     super.tearDown();
   }
 
@@ -263,6 +273,115 @@ public class GroupRestResourcesTest extends BaseRestServicesTestCase {
     // The page is shorter than the limit: the id that does not resolve is dropped from it
     assertEquals(1, collection.getEntities().size());
     assertEquals("/company/c", collection.getEntities().get(0).getId());
+  }
+
+  public void testGetNestedGroupsWithMembersCounts() throws Exception {
+    startUserSession("root");
+    mockNestedGroupsOfParent("/company/e", "/company/b", "/company/d", "/company/a", "/company/c");
+    GroupMembersCountPlugin membersCountPlugin = registerMembersCountPlugin();
+    when(membersCountPlugin.countMembers(any(), any())).thenReturn(Map.of("/company/b", 7L, "/company/d", 3L));
+
+    List<GroupRestEntity> groups = getNestedGroups("&offset=1&limit=3&returnMembersCount=true");
+
+    assertEquals(Arrays.asList("/company/b", "/company/c", "/company/d"), groups.stream().map(GroupRestEntity::getId).toList());
+    assertEquals(Arrays.asList(7L, null, 3L),
+                 groups.stream().map(group -> ((NestedGroupRestEntity) group).getMembersCount()).toList());
+    verify(membersCountPlugin).countMembers(Arrays.asList("/company/b", "/company/c", "/company/d"),
+                                            ConversationState.getCurrent().getIdentity());
+  }
+
+  public void testGetNestedGroupsCountsNoMembersUnlessAsked() throws Exception {
+    startUserSession("root");
+    mockNestedGroupsOfParent("/company/a");
+    GroupMembersCountPlugin membersCountPlugin = registerMembersCountPlugin();
+
+    List<GroupRestEntity> groups = getNestedGroups("");
+
+    assertEquals(GroupRestEntity.class, groups.get(0).getClass());
+    verify(membersCountPlugin, never()).countMembers(any(), any());
+  }
+
+  public void testGetNestedGroupsWithoutAMembersCounter() throws Exception {
+    startUserSession("root");
+    mockNestedGroupsOfParent("/company/a");
+
+    List<GroupRestEntity> groups = getNestedGroups("&returnMembersCount=true");
+
+    assertNull(((NestedGroupRestEntity) groups.get(0)).getMembersCount());
+  }
+
+  public void testGetNestedGroupsKeepsTheListWhenTheCountFails() throws Exception {
+    startUserSession("root");
+    mockNestedGroupsOfParent("/company/a");
+    GroupMembersCountPlugin membersCountPlugin = registerMembersCountPlugin();
+    when(membersCountPlugin.countMembers(any(), any())).thenThrow(new IllegalStateException("database down"));
+
+    List<GroupRestEntity> groups = getNestedGroups("&returnMembersCount=true");
+
+    assertEquals(1, groups.size());
+    assertNull(((NestedGroupRestEntity) groups.get(0)).getMembersCount());
+  }
+
+  public void testGetNestedGroupsKeepsTheListWhenTheCounterCannotBeFound() throws Exception {
+    startUserSession("root");
+    mockNestedGroupsOfParent("/company/a");
+    registerMembersCountPlugin();
+    // With two counters, the container cannot tell which one to give
+    getContainer().registerComponentInstance(SECOND_MEMBERS_COUNTER, mock(GroupMembersCountPlugin.class));
+
+    List<GroupRestEntity> groups = getNestedGroups("&returnMembersCount=true");
+
+    assertEquals(1, groups.size());
+    assertNull(((NestedGroupRestEntity) groups.get(0)).getMembersCount());
+  }
+
+  public void testGetNestedGroupsReadsNoAnswerOfTheCounterAsNoCount() throws Exception {
+    startUserSession("root");
+    mockNestedGroupsOfParent("/company/a");
+    GroupMembersCountPlugin membersCountPlugin = registerMembersCountPlugin();
+    when(membersCountPlugin.countMembers(any(), any())).thenReturn(null);
+
+    List<GroupRestEntity> groups = getNestedGroups("&returnMembersCount=true");
+
+    assertEquals(1, groups.size());
+    assertNull(((NestedGroupRestEntity) groups.get(0)).getMembersCount());
+  }
+
+  public void testGetNestedGroupsCountsNothingForAnEmptyPage() throws Exception {
+    startUserSession("root");
+    mockNestedGroupsOfParent("/company/a");
+    GroupMembersCountPlugin membersCountPlugin = registerMembersCountPlugin();
+
+    assertEquals(Collections.emptyList(), getNestedGroups("&offset=5&returnMembersCount=true"));
+    verify(membersCountPlugin, never()).countMembers(any(), any());
+  }
+
+  private void mockNestedGroupsOfParent(String... groupIds) throws Exception {
+    mockGroup(PARENT_GROUP_ID);
+    Set<NestedMembership> nestedMemberships = new LinkedHashSet<>();
+    for (String groupId : groupIds) {
+      mockGroup(groupId);
+      nestedMemberships.add(new NestedMembership(null, PARENT_GROUP_ID, null, groupId));
+    }
+    when(groupHandler.getNestedMemberships(PARENT_GROUP_ID)).thenReturn(nestedMemberships);
+  }
+
+  private GroupMembersCountPlugin registerMembersCountPlugin() {
+    GroupMembersCountPlugin membersCountPlugin = mock(GroupMembersCountPlugin.class);
+    getContainer().registerComponentInstance(GroupMembersCountPlugin.class.getName(), membersCountPlugin);
+    return membersCountPlugin;
+  }
+
+  @SuppressWarnings("unchecked")
+  private List<GroupRestEntity> getNestedGroups(String parameters) throws Exception {
+    ContainerResponse resp = launcher.service("GET",
+                                              "/v1/groups/nested?groupId=" + PARENT_GROUP_ID + parameters,
+                                              "",
+                                              null,
+                                              null,
+                                              null);
+    assertEquals(200, resp.getStatus());
+    return ((CollectionEntity<GroupRestEntity>) resp.getEntity()).getEntities();
   }
 
   private Group mockGroup(String groupId) throws Exception {
