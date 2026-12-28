@@ -24,6 +24,7 @@ import org.exoplatform.commons.api.settings.data.Scope;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 
 /**
  * Stores and removes a value associated with a key.
@@ -73,6 +74,36 @@ public interface SettingService {
    */
   default boolean setIfAbsent(Context context, Scope scope, String key, SettingValue<?> value) {
     throw new UnsupportedOperationException("This setting service can't store a value only when none is stored");
+  }
+
+  /**
+   * Changes the value stored for the key that is composed by context, scope,
+   * key: of the calls made at once for one stored key, on any node of the
+   * cluster, each is given what the previous one stored, so that none undoes
+   * another's change. A {@link #set(Context, Scope, String, SettingValue)} made
+   * meanwhile from a value read earlier still replaces the whole value. A call
+   * that could not store the value fails with an exception, unlike
+   * {@link #set(Context, Scope, String, SettingValue)}, whose failure may only
+   * be logged. This default fails: an implementation that stores the value
+   * overrides it with a lock that the nodes of the cluster share.
+   * <p>
+   * No transaction may be active on the calling thread: the call commits its
+   * own. An implementation fails with an {@link IllegalStateException} when one
+   * is active.
+   *
+   * @param context The context with which the specified value is associated.
+   * @param scope The scope with which the specified value is associated.
+   * @param key The key with which the specified value is associated.
+   * @param change Answers the value to store, never null, from the stored one,
+   *          null when none is stored. It may be called twice, reads and writes
+   *          no setting and answers fast: the stored value is locked meanwhile.
+   * @return the value stored by this call
+   * @throws IllegalStateException when a transaction is active on the calling
+   *           thread
+   * @LevelAPI Experimental
+   */
+  default SettingValue<?> update(Context context, Scope scope, String key, UnaryOperator<String> change) { // NOSONAR as every value of this service
+    throw new UnsupportedOperationException("This setting service can't change a stored value under a lock");
   }
 
   /**

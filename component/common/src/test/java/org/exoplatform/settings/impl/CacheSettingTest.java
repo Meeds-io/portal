@@ -184,6 +184,32 @@ public class CacheSettingTest extends BaseTestCase {
     settingService.remove(Context.GLOBAL, Scope.GLOBAL, "storedOnce");
   }
 
+  /**
+   * What a read cached before the change is evicted by it, and by a change that
+   * fails too: another call may have stored a value meanwhile.
+   */
+  public void testUpdateEvictsTheValueHeldByTheCache() {
+    SettingKey key = new SettingKey(Context.GLOBAL, Scope.GLOBAL, "changed");
+    settingService.set(Context.GLOBAL, Scope.GLOBAL, "changed", SettingValue.create("a"));
+    settingCache.put(key, SettingValue.create("former"));
+
+    assertEquals("a,b", settingService.update(Context.GLOBAL, Scope.GLOBAL, "changed", value -> value + ",b").getValue());
+
+    assertNull(settingCache.get(key));
+    assertEquals("a,b", settingService.getOrThrow(Context.GLOBAL, Scope.GLOBAL, "changed").getValue());
+
+    settingCache.put(key, SettingValue.create("former"));
+    try {
+      settingService.update(Context.GLOBAL, Scope.GLOBAL, "changed", value -> null);
+      fail("A change can't store no value");
+    } catch (IllegalArgumentException _) {
+      // expected
+    }
+
+    assertNull(settingCache.get(key));
+    settingService.remove(Context.GLOBAL, Scope.GLOBAL, "changed");
+  }
+
   public void testGetFromStoreIgnoresAnAbsentValueHeldByTheCache() {
     SettingKey key = new SettingKey(Context.GLOBAL, Scope.GLOBAL, "storedKey");
     settingService.set(Context.GLOBAL, Scope.GLOBAL, "storedKey", SettingValue.create("stored"));
