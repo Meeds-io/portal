@@ -58,6 +58,14 @@ public class PageParsingTest extends TestCase {
       assertFalse("'grid-rows' should not be present in:" + cssClasses, cssClasses.contains("grid-rows"));
       assertTrue("'TEST-columns-section-class' not found in:" + cssClasses, cssClasses.contains("TEST-columns-section-class"));
 
+      // The options of a section are read from its css-style element, after the style ones
+      assertEquals("REVERSED", columnsSection.getCssStyle().getMobileOrder());
+      assertEquals("controlled-ai", columnsSection.getCssStyle().getAnchor());
+      assertEquals("DARK", columnsSection.getCssStyle().getTopbarStyle());
+      assertEquals("STAINS", columnsSection.getCssStyle().getDecoration());
+      assertEquals("#E4EDF8FF", columnsSection.getCssStyle().getDecorationColor());
+      assertEquals("BOTH", columnsSection.getCssStyle().getDecorationPosition());
+
       Container column = (Container) columnsSection.getChildren().get(0);
       assertEquals(2, column.getChildren().size());
       assertEquals("CellContainer", column.getTemplate());
