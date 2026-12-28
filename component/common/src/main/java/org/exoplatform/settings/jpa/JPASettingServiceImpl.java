@@ -35,7 +35,11 @@ import org.exoplatform.settings.jpa.entity.ScopeEntity;
 import org.exoplatform.settings.jpa.entity.SettingsEntity;
 
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
+
+import io.meeds.common.ContainerTransactional;
 
 import jakarta.persistence.EntityManager;
 
@@ -168,7 +172,7 @@ public class JPASettingServiceImpl implements SettingService {
     validateScopeArgument(scope);
     validateArgumentNullability(key, "setting name is null");
     validateArgumentNullability(value, "setting value is null");
-    checkNoTransactionActive();
+    checkNoTransactionActive("A setting can't be stored only when absent inside an active transaction");
 
     resolveContextAndScope(context, scope);
     try {
@@ -185,6 +189,41 @@ public class JPASettingServiceImpl implements SettingService {
     SettingData data = new SettingData(EventType.SETTING_SET, new SettingKey(context, scope, key), value);
     eventManager.broadcastEvent(new Event<JPASettingServiceImpl, SettingData>(data.getEventType().toString(), this, data));
     return true;
+  }
+
+  /**
+   * {@inheritDoc}
+   * <p>
+   * The lock is the one of the setting's row, waited for at most
+   * {@link SettingsEntity#LOCK_TIMEOUT_MILLIS} on PostgreSQL. A key that is not
+   * stored has no row to lock: of two calls that insert it at once, the
+   * database refuses one, which starts again once and finds the other's row.
+   * Any other failure reaches the caller at the first attempt.
+   */
+  @Override
+  public SettingValue<?> update(Context context, Scope scope, String key, UnaryOperator<String> change) {
+    validateContextArgument(context);
+    validateScopeArgument(scope);
+    validateArgumentNullability(key, "setting name is null");
+    validateArgumentNullability(change, "setting change is null");
+    checkNoTransactionActive("A setting can't be changed under its lock inside an active transaction");
+
+    resolveContextAndScope(context, scope);
+    AtomicBoolean inserting = new AtomicBoolean();
+    String stored;
+    try {
+      stored = updateLocked(context, scope, key, change, inserting);
+    } catch (RuntimeException e) {
+      if (!inserting.get()) {
+        throw e;
+      }
+      LOG.debug("The first value of setting {} was refused, it is changed again from the stored one", key, e);
+      stored = updateLocked(context, scope, key, change, inserting);
+    }
+    SettingValue<String> value = SettingValue.create(stored);
+    SettingData data = new SettingData(EventType.SETTING_SET, new SettingKey(context, scope, key), value);
+    eventManager.broadcastEvent(new Event<JPASettingServiceImpl, SettingData>(data.getEventType().toString(), this, data));
+    return value;
   }
 
   /**
@@ -431,11 +470,41 @@ public class JPASettingServiceImpl implements SettingService {
     return true;
   }
 
-  private void checkNoTransactionActive() {
+  /**
+   * Changes the setting in a transaction of its own, which is committed when
+   * the method returns
+   *
+   * @param inserting set once the setting is to be inserted, none being stored
+   */
+  @ContainerTransactional(atomic = true)
+  private String updateLocked(Context context, Scope scope, String key, UnaryOperator<String> change, AtomicBoolean inserting) {
+    SettingsEntity setting = settingsDAO.getSettingForUpdate(context.getName(),
+                                                             context.getId(),
+                                                             scope.getName(),
+                                                             scope.getId(),
+                                                             key);
+    String value = change.apply(setting == null ? null : setting.getValue());
+    validateArgumentNullability((Object) value, "setting value is null");
+    if (setting == null) {
+      ContextEntity contextEntity = settingContextDAO.getContextByTypeAndName(context.getName(), context.getId());
+      ScopeEntity scopeEntity = settingScopeDAO.getScopeByTypeAndName(scope.getName(), scope.getId());
+      if (contextEntity == null || scopeEntity == null) {
+        throw new IllegalStateException("The context or the scope of the setting was removed while it was changed");
+      }
+      inserting.set(true);
+      settingsDAO.create(new SettingsEntity().setScope(scopeEntity).setContext(contextEntity).setName(key).setValue(value));
+    } else {
+      setting.setValue(value);
+      settingsDAO.update(setting);
+    }
+    return value;
+  }
+
+  private void checkNoTransactionActive(String message) {
     EntityManagerService entityManagerService = ExoContainerContext.getService(EntityManagerService.class);
     EntityManager entityManager = entityManagerService == null ? null : entityManagerService.getEntityManager();
     if (entityManager != null && entityManager.getTransaction().isActive()) {
-      throw new IllegalStateException("A setting can't be stored only when absent inside an active transaction");
+      throw new IllegalStateException(message);
     }
   }
 

@@ -47,4 +47,14 @@ public class SettingServiceSetIfAbsentDefaultTest {
 
     verify(service, never()).set(any(Context.class), any(Scope.class), any(String.class), any(SettingValue.class));
   }
+
+  /** A read then a save would lose a change made in between */
+  @Test
+  public void updateFailsWhenTheServiceDoesNotOverrideIt() {
+    SettingService service = mock(SettingService.class, CALLS_REAL_METHODS);
+
+    assertThrows(UnsupportedOperationException.class, () -> service.update(Context.GLOBAL, Scope.GLOBAL, "key", value -> "value"));
+
+    verify(service, never()).set(any(Context.class), any(Scope.class), any(String.class), any(SettingValue.class));
+  }
 }

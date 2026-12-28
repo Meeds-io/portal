@@ -22,9 +22,11 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.NamedQueries;
 import jakarta.persistence.NamedQuery;
+import jakarta.persistence.QueryHint;
 import io.meeds.common.persistence.PortableSequence;
 import jakarta.persistence.Table;
 
@@ -59,6 +61,10 @@ import jakarta.persistence.Table;
         "AND s.context.name= :contextName " +
         "AND s.scope.name IS NULL " +
         "AND s.scope.type= :scopeType "),
+    @NamedQuery(name = "SettingsEntity.getSettingForUpdate", query = "SELECT s FROM SettingsEntity s " +
+        "WHERE s.id = :settingId ",
+        lockMode = LockModeType.PESSIMISTIC_WRITE,
+        hints = @QueryHint(name = "jakarta.persistence.lock.timeout", value = SettingsEntity.LOCK_TIMEOUT_MILLIS)),
     @NamedQuery(name = "SettingsEntity.countSettingsByNameAndValueAndScope", query = "SELECT count(s.id) FROM SettingsEntity s " +
         "WHERE s.name = :settingName " +
         "AND s.value LIKE :settingValue " +
@@ -74,6 +80,14 @@ import jakarta.persistence.Table;
         "AND s.context.name= :contextName ")
 })
 public class SettingsEntity {
+
+  /**
+   * The longest wait for a setting's lock, in milliseconds. It bounds the wait
+   * on PostgreSQL, which waits forever by default. MySQL keeps its own
+   * innodb_lock_wait_timeout, and HSQLDB has no bound.
+   */
+  public static final String LOCK_TIMEOUT_MILLIS = "5000";
+
   @Id
   @Column(name = "SETTING_ID")
   @PortableSequence(name = "SEQ_STG_SETTINGS_COMMON_ID")

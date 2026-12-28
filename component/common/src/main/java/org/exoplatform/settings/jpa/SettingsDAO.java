@@ -32,6 +32,13 @@ public interface SettingsDAO extends GenericDAO<SettingsEntity, Long> {
   SettingsEntity getSettingByContextAndScopeAndKey(String contextType, String contextName, String scopeType, String scopeName,
                                                    String key);
 
+  /**
+   * Locks the setting until the transaction ends. A transaction is active.
+   *
+   * @return the setting as stored once locked, null when none is stored
+   */
+  SettingsEntity getSettingForUpdate(String contextType, String contextName, String scopeType, String scopeName, String key);
+
   long countSettingsByNameAndValueAndScope(String scopeType, String scopeName, String key, String value);
 
 }
