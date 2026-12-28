@@ -41,6 +41,7 @@ import org.hibernate.SessionFactory;
 import org.hibernate.Transaction;
 import org.hibernate.stat.Statistics;
 import org.picketlink.idm.api.IdentitySession;
+import org.picketlink.idm.api.PersistenceManager;
 import org.picketlink.idm.impl.model.hibernate.HibernateIdentityObject;
 
 import org.exoplatform.component.test.AbstractKernelTest;
@@ -366,6 +367,22 @@ public class TestUserNameCache extends AbstractKernelTest {// NOSONAR
       release.countDown();
       executor.shutdownNow();
     }
+  }
+
+  public void testRemovingUnderAnotherSpellingAnAccountTheStoreNoLongerHoldsForgetsIt() throws Exception {
+    String storedName = createUser("Gone.User-" + suffix);
+    String typedName = storedName.toUpperCase(Locale.ROOT);
+    UserHandler userHandler = organizationService.getUserHandler();
+    assertNotNull(userHandler.findUserByName(typedName, UserStatus.ANY));
+    assertNotNull(userCache().get(storedName));
+
+    // Removed by a writer that bypasses the handler
+    PersistenceManager persistenceManager = idmService().getIdentitySession().getPersistenceManager();
+    persistenceManager.removeUser(persistenceManager.findUser(storedName), true);
+    restartTransaction();
+    userHandler.removeUser(typedName, false);
+
+    assertNull(userCache().get(storedName));
   }
 
   public void testANameNoAccountCanHaveIsNotKept() throws Exception {

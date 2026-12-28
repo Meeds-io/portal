@@ -30,7 +30,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 
+import org.gatein.portal.idm.impl.repository.ExoLegacyFallbackIdentityStoreRepository;
 import org.picketlink.idm.impl.configuration.jaxb2.JAXB2IdentityConfiguration;
+import org.picketlink.idm.impl.configuration.metadata.IdentityRepositoryConfigurationMetaDataImpl;
 import org.picketlink.idm.impl.configuration.metadata.IdentityStoreConfigurationMetaDataImpl;
 import org.picketlink.idm.impl.configuration.metadata.RealmConfigurationMetaDataImpl;
 import org.picketlink.idm.spi.configuration.metadata.IdentityConfigurationMetaData;
@@ -102,14 +104,34 @@ public class TestUserCacheKeyConfiguration extends AbstractKernelTest {// NOSONA
     assertFalse(keysByTheLowerCasedLogin(handlerOver(shipped(SHIPPED_DB))));
   }
 
-  public void testTheShippedLdapConfigurationsKeyByTheExactLoginWhateverTheirOption() throws Exception {
+  public void testTheShippedLdapConfigurationsKeyByTheLowerCasedLogin() throws Exception {
     for (String config : SHIPPED_LDAP) {
       IdentityConfigurationMetaData configuration = shipped(config);
-      assertEquals(config + ": the LDAP store declares the option",
-                   "true",
-                   store(configuration, "PortalLDAPStore").getOptionSingleValue(OPTION));
+      assertEquals(config + ": its class does not fold names",
+                   "org.picketlink.idm.impl.store.ldap.ExoLDAPIdentityStoreImpl",
+                   store(configuration, "PortalLDAPStore").getClassName());
 
-      assertFalse(config, keysByTheLowerCasedLogin(handlerOver(configuration)));
+      // Its repository reads a user in the database store
+      assertTrue(config, keysByTheLowerCasedLogin(handlerOver(configuration)));
+    }
+  }
+
+  public void testTheShippedLdapConfigurationsKeyByTheExactLoginWhenTheirPropertyTurnsTheOptionOff() throws Exception {
+    System.setProperty(PROPERTY, "false");
+
+    for (String config : SHIPPED_LDAP) {
+      assertFalse(config, keysByTheLowerCasedLogin(handlerOver(shipped(config))));
+    }
+  }
+
+  public void testARepositoryOfAnotherClassReadsItsMappedStoresSoTheyMustFoldNames() throws Exception {
+    for (String repositoryClass : List.of(ExoLegacyFallbackIdentityStoreRepository.class.getName(),
+                                          "org.example.DirectoryRepository")) {
+      IdentityConfigurationMetaData configuration = shipped(SHIPPED_LDAP[0]);
+
+      setPortalRepositoryClass(configuration, repositoryClass);
+
+      assertFalse(repositoryClass, keysByTheLowerCasedLogin(handlerOver(configuration)));
     }
   }
 
@@ -179,7 +201,10 @@ public class TestUserCacheKeyConfiguration extends AbstractKernelTest {// NOSONA
     IdentityConfigurationMetaData optionOff = JAXB2IdentityConfiguration.createConfigurationMetaData(TEST_CONFIG);
     store(optionOff, "HibernateStore").getOptions().put(OPTION, List.of("false"));
 
-    for (IdentityConfigurationMetaData configuration : List.of(optionOff, shipped(SHIPPED_LDAP[0]))) {
+    IdentityConfigurationMetaData directoryRead = shipped(SHIPPED_LDAP[0]);
+    setPortalRepositoryClass(directoryRead, ExoLegacyFallbackIdentityStoreRepository.class.getName());
+
+    for (IdentityConfigurationMetaData configuration : List.of(optionOff, directoryRead)) {
       CacheableUserHandlerImpl userHandler = handlerOver(configuration);
       userNameCache().clearCache();
       String userName = "Absent-" + UUID.randomUUID();
@@ -214,6 +239,7 @@ public class TestUserCacheKeyConfiguration extends AbstractKernelTest {// NOSONA
   public void testEveryStoreThatCanHoldAUserMustMatchWhateverTheCase() throws Exception {
     for (String exactStore : List.of("HibernateStore", "PortalLDAPStore")) {
       IdentityConfigurationMetaData configuration = shipped(SHIPPED_LDAP[0]);
+      setPortalRepositoryClass(configuration, ExoLegacyFallbackIdentityStoreRepository.class.getName());
       ((IdentityStoreConfigurationMetaDataImpl) store(configuration, "PortalLDAPStore")).setClassName(store(configuration,
                                                                                                            "HibernateStore").getClassName());
       assertTrue(keysByTheLowerCasedLogin(handlerOver(configuration)));
@@ -319,6 +345,16 @@ public class TestUserCacheKeyConfiguration extends AbstractKernelTest {// NOSONA
                         .filter(store -> id.equals(store.getId()))
                         .findFirst()
                         .orElseThrow(() -> new IllegalStateException("No store " + id));
+  }
+
+  private static void setPortalRepositoryClass(IdentityConfigurationMetaData configuration, String className) {
+    configuration.getRepositories()
+                 .stream()
+                 .filter(repository -> "PortalRepository".equals(repository.getId()))
+                 .map(IdentityRepositoryConfigurationMetaDataImpl.class::cast)
+                 .findFirst()
+                 .orElseThrow(() -> new IllegalStateException("No portal repository"))
+                 .setClassName(className);
   }
 
   private ExoCache<String, UserNameMatch> userNameCache() {

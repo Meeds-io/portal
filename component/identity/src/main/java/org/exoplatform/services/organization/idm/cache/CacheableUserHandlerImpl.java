@@ -24,6 +24,7 @@ import java.util.Locale;
 import java.util.Set;
 
 import org.apache.commons.lang3.StringUtils;
+import org.gatein.portal.idm.impl.repository.ExoFallbackIdentityStoreRepository;
 import org.picketlink.idm.impl.store.hibernate.PatchedHibernateIdentityStoreImpl;
 import org.picketlink.idm.spi.configuration.metadata.IdentityConfigurationMetaData;
 import org.picketlink.idm.spi.configuration.metadata.IdentityRepositoryConfigurationMetaData;
@@ -104,12 +105,12 @@ public class CacheableUserHandlerImpl extends UserDAOImpl {
   private final ThreadLocal<Boolean>                 disableCacheInThread = new ThreadLocal<>();
 
   /**
-   * Whether every identity store that can hold USER objects declares
-   * allowNotCaseSensitiveSearch as true, with a store class that folds names
-   * under it and a realm whose user type is USER, as read from the IDM
-   * configuration the service parsed. Only then is what the lookup of a name
-   * that is not a stored login answered kept, since an account can appear in a
-   * directory without the platform being told.
+   * Whether every identity store a cached read by name reaches matches names
+   * whatever their case, as {@link #isCaseInsensitiveUserSearch} reads it from
+   * the IDM configuration the service parsed. Only then is what the lookup of a
+   * name that is not a stored login answered kept. A directory such a read
+   * reaches does not match: an account can appear in it without the platform
+   * being told.
    */
   private final boolean                                caseInsensitiveKeys;
 
@@ -284,12 +285,11 @@ public class CacheableUserHandlerImpl extends UserDAOImpl {
   /**
    * Evicts one account so that the next read reaches the store: a writer that
    * bypassed this handler left the cached copy behind. Pass the stored login:
-   * portal.User keeps the account under it. When every store that can hold USER
-   * objects declares allowNotCaseSensitiveSearch as true, with a store class
-   * that folds names and a realm whose user type is USER, what portal.UserName
-   * keeps for the name lower-cased is evicted too, with the account it records:
-   * a name given in another case evicts the account only when a read under
-   * another case has recorded it.
+   * portal.User keeps the account under it. When
+   * {@link #isCaseInsensitiveUserSearch} holds, what portal.UserName keeps for
+   * the name lower-cased is evicted too, with the account it records: a name
+   * given in another case evicts the account only when a read under another
+   * case has recorded it.
    *
    * @param userName the login of the account
    */
@@ -297,16 +297,10 @@ public class CacheableUserHandlerImpl extends UserDAOImpl {
     if (StringUtils.isBlank(userName)) {
       return;
     }
-    if (!caseInsensitiveKeys) {
+    if (caseInsensitiveKeys) {
+      evictUser(userName);
+    } else {
       userCache.remove(userName);
-      return;
-    }
-    UserNameMatch match = userNameCache == null ? null : userNameCache.get(key(userName));
-    // The load in flight is forgotten first: one ending later could put the
-    // account back under its stored name
-    evictUser(userName);
-    if (match != null && match.storedName() != null) {
-      userCache.remove(match.storedName());
     }
   }
 
@@ -319,12 +313,17 @@ public class CacheableUserHandlerImpl extends UserDAOImpl {
   }
 
   /**
-   * Reads whether every identity store that can hold USER objects declares
+   * Reads whether every identity store a cached read by name reaches declares
    * allowNotCaseSensitiveSearch as true, so that a name is found whatever its
    * case. Two accounts may still differ by case only: each is then found by its
-   * exact name, and no other spelling finds either. Those stores are the default
-   * store and the stores USER is mapped to, in every repository of the
-   * configuration. A store counts only when its class folds the names of USER
+   * exact name, and no other spelling finds either. Those stores are, in every
+   * repository of the configuration, the default store and the stores USER is
+   * mapped to. An {@link ExoFallbackIdentityStoreRepository}, of that very
+   * class, reaches its default store only: it reads its other store for a
+   * thread that switched it there, which the external store service does with
+   * the organization cache off on that thread, and an account of that directory
+   * reaches the default store through createUser, which evicts its name. A
+   * store counts only when its class folds the names of USER
    * objects under the option (a {@link PatchedHibernateIdentityStoreImpl}), and
    * only when every realm maps its user type to USER, the type name that class
    * folds. A store that does not declare the option, whatever its class
@@ -348,7 +347,7 @@ public class CacheableUserHandlerImpl extends UserDAOImpl {
         userStoreIds.add(repository.getDefaultIdentityStoreId());
       }
       List<IdentityStoreMappingMetaData> mappings = repository.getIdentityStoreToIdentityObjectTypeMappings();
-      if (mappings != null) {
+      if (mappings != null && !ExoFallbackIdentityStoreRepository.class.getName().equals(repository.getClassName())) {
         for (IdentityStoreMappingMetaData mapping : mappings) {
           List<String> types = mapping.getIdentityObjectTypeMappings();
           if (types != null && types.stream().anyMatch(USER_TYPE::equalsIgnoreCase)) {
@@ -370,10 +369,17 @@ public class CacheableUserHandlerImpl extends UserDAOImpl {
   private void evictUser(String userName) {
     if (caseInsensitiveKeys) {
       String foldedName = key(userName);
+      // The load in flight is forgotten first: one ending later could put the
+      // account back under its stored name
       userNameLoads.removeFuture(foldedName);
+      UserNameMatch match = userNameCache == null ? null : userNameCache.get(foldedName);
       userCache.remove(userName);
       if (userNameCache != null) {
         userNameCache.remove(foldedName);
+      }
+      // The stored name, when the name given is another spelling of it
+      if (match != null && match.storedName() != null) {
+        userCache.remove(match.storedName());
       }
     } else {
       futureUserCache.removeFuture(userName);
@@ -384,11 +390,9 @@ public class CacheableUserHandlerImpl extends UserDAOImpl {
   /**
    * @param  userName the name of an account, in any spelling
    * @return          the name lower-cased in the default locale, as the stores
-   *                  fold it, when every store that can hold USER objects
-   *                  declares allowNotCaseSensitiveSearch as true (with a store
-   *                  class that folds names and a realm whose user type is
-   *                  USER): the key of portal.UserName and of the loads by name
-   *                  in flight, portal.User being keyed by the stored name; else
+   *                  fold it, when {@link #isCaseInsensitiveUserSearch} holds:
+   *                  the key of portal.UserName and of the loads by name in
+   *                  flight, portal.User being keyed by the stored name; else
    *                  the name itself, as is a null or a blank one
    */
   private String key(String userName) {
