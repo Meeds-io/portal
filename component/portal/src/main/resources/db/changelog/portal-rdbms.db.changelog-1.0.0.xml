@@ -498,4 +498,15 @@
     </modifySql>
   </changeSet>
 
+  <changeSet author="portal" id="1.0.0-exip-7.3.0.57-01">
+    <addColumn tableName="PORTAL_NAVIGATION_NODES">
+      <column name="ICON_COLOR" type="VARCHAR(20)">
+        <constraints nullable="true" />
+      </column>
+    </addColumn>
+    <rollback>
+      <dropColumn tableName="PORTAL_NAVIGATION_NODES" columnName="ICON_COLOR" />
+    </rollback>
+  </changeSet>
+
 </databaseChangeLog>

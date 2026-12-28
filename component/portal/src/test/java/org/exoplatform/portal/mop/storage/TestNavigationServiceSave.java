@@ -728,6 +728,36 @@ public class TestNavigationServiceSave extends AbstractKernelTest {
     root1.assertEquals(root2);
   }
 
+  public void testSaveIconColor() throws Exception {
+    createNavigation(SiteType.PORTAL, "save_icon_color");
+    restartTransaction();
+
+    NavigationContext nav = service.loadNavigation(SiteKey.portal("save_icon_color"));
+    Node root = service.loadNode(Node.MODEL, nav, Scope.SINGLE, null).getNode();
+    root.setState(new NodeState.Builder().label("bar").icon("fa-star").iconColor("#1a2b3c").build());
+    service.saveNode(root.getContext(), null);
+    restartTransaction();
+
+    root = service.loadNode(Node.MODEL, nav, Scope.ALL, null).getNode();
+    assertEquals("#1a2b3c", root.getState().getIconColor());
+
+    root.setState(root.getState().builder().label("baz").build());
+    service.saveNode(root.getContext(), null);
+    restartTransaction();
+
+    root = service.loadNode(Node.MODEL, nav, Scope.ALL, null).getNode();
+    assertEquals("baz", root.getState().getLabel());
+    assertEquals("#1a2b3c", root.getState().getIconColor());
+
+    root.setState(root.getState().builder().iconColor(null).build());
+    service.saveNode(root.getContext(), null);
+    restartTransaction();
+
+    root = service.loadNode(Node.MODEL, nav, Scope.ALL, null).getNode();
+    assertNull(root.getState().getIconColor());
+    assertEquals("fa-star", root.getState().getIcon());
+  }
+
   public void testRecreateNode() throws Exception {
     createNavigation(SiteType.PORTAL, "recreate_node");
     NavigationContext navigation = service.loadNavigation(SiteKey.portal("recreate_node"));

@@ -23,6 +23,8 @@ import java.util.Collections;
 import java.util.Locale;
 import java.util.ResourceBundle;
 
+import org.apache.commons.lang3.StringUtils;
+
 import org.exoplatform.commons.utils.ExpressionUtil;
 import org.exoplatform.commons.utils.HTMLEntityEncoder;
 import org.exoplatform.container.ExoContainerContext;
@@ -119,6 +121,14 @@ public class UserNode {
     context.setState(new NodeState.Builder(context.getState()).icon(icon).build());
   }
 
+  public String getIconColor() {
+    return context.getState().getIconColor();
+  }
+
+  public void setIconColor(String iconColor) {
+    context.setState(new NodeState.Builder(context.getState()).iconColor(iconColor).build());
+  }
+
   public long getStartPublicationTime() {
     return context.getState().getStartPublicationTime();
   }
@@ -189,7 +199,7 @@ public class UserNode {
       Locale portalLocale = owner.navigation.portal.getLocale();
       DescriptionStorage descriptionStorage = ExoContainerContext.getService(DescriptionStorage.class);
       org.exoplatform.portal.mop.State description = descriptionStorage.resolveDescription(id, portalLocale, userLocale);
-      if (description != null) {
+      if (description != null && description.getName() != null) {
         resolvedLabel = description.getName();
       }
     }
@@ -201,6 +211,23 @@ public class UserNode {
 
     //
     return resolvedLabel;
+  }
+
+  /**
+   * @return the node's description in the user's language, else in the
+   *         portal's, as stored beside its translated labels; null when none
+   *         is stored
+   */
+  public String getResolvedDescription() {
+    String id = context.getId();
+    if (id == null) {
+      return null;
+    }
+    DescriptionStorage descriptionStorage = ExoContainerContext.getService(DescriptionStorage.class);
+    org.exoplatform.portal.mop.State state = descriptionStorage.resolveDescription(id,
+                                                                                  owner.navigation.portal.getLocale(),
+                                                                                  owner.navigation.portal.getUserLocale());
+    return state == null || StringUtils.isBlank(state.getDescription()) ? null : state.getDescription();
   }
 
   public void setResolvedLabel(String label) {

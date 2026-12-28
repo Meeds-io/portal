@@ -21,17 +21,22 @@ package org.exoplatform.portal.mop.user;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import org.exoplatform.portal.config.AbstractConfigTest;
 import org.exoplatform.portal.config.UserPortalConfig;
 import org.exoplatform.portal.config.UserPortalConfigService;
 import org.exoplatform.portal.config.model.PortalConfig;
 import org.exoplatform.portal.mop.SiteKey;
+import org.exoplatform.portal.mop.State;
 import org.exoplatform.portal.mop.navigation.NavigationContext;
 import org.exoplatform.portal.mop.navigation.NavigationState;
 import org.exoplatform.portal.mop.navigation.NodeContext;
 import org.exoplatform.portal.mop.navigation.NodeModel;
+import org.exoplatform.portal.mop.navigation.NodeState;
 import org.exoplatform.portal.mop.navigation.Scope;
+import org.exoplatform.portal.mop.rest.model.UserNodeRestEntity;
+import org.exoplatform.portal.mop.service.DescriptionService;
 import org.exoplatform.portal.mop.service.LayoutService;
 import org.exoplatform.portal.mop.service.NavigationService;
 import org.exoplatform.services.security.Identity;
@@ -153,6 +158,54 @@ public class UserPortalTest extends AbstractConfigTest {
     assertEquals("Site classique", userPortal.getPortalLabel(SiteKey.portal("classic"), Locale.FRENCH));
     assertEquals("This is classic portal for testing", userPortal.getPortalDescription(SiteKey.portal("classic")));
     assertEquals("Un site pour test seulement", userPortal.getPortalDescription(SiteKey.portal("classic"), Locale.FRENCH));
+  }
+
+  /**
+   * A page's description is resolved in the user's language from the localized
+   * store beside its labels, and its icon color is the node's own; a stored
+   * language that has a description and no name does not hide the node's
+   * label.
+   */
+  @SuppressWarnings({
+    "rawtypes", "unchecked"
+  })
+  public void testResolveDescriptionAndIconColor() throws Exception {
+    createTestedNavigation();
+    userPortal.refresh();
+    UserNavigation userNavigation = userPortal.getNavigation(TEST_USER_PORTAL_SITE_KEY);
+    NodeContext root = navigationService.loadNode(NodeModel.SELF_MODEL, userNavigation.navigation, Scope.ALL, null);
+    NodeContext foo = root.add(null, "foo");
+    foo.setState(new NodeState.Builder().label("Foo").iconColor("#1A2B3C").build());
+    navigationService.saveNode(root, null);
+    restartTransaction();
+
+    DescriptionService descriptionService = getContainer().getComponentInstanceOfType(DescriptionService.class);
+    descriptionService.setDescriptions(foo.getId(),
+                                       Map.of(userPortal.getUserLocale(), new State(null, "Teams and projects")));
+    restartTransaction();
+    userPortal.refresh();
+
+    UserNode userNode = userPortal.getNode(userPortal.getNavigation(TEST_USER_PORTAL_SITE_KEY),
+                                           Scope.ALL,
+                                           UserNodeFilterConfig.builder().build(),
+                                           null)
+                                  .getChild("foo");
+    assertEquals("#1A2B3C", userNode.getIconColor());
+    assertEquals("Teams and projects", userNode.getResolvedDescription());
+    assertEquals("Foo", userNode.getResolvedLabel());
+    assertEquals("#1A2B3C", new UserNodeRestEntity(userNode).getIconColor());
+    assertEquals("Teams and projects", new UserNodeRestEntity(userNode).getDescription());
+
+    descriptionService.setDescriptions(foo.getId(), Map.of(userPortal.getUserLocale(), new State("Bar", null)));
+    restartTransaction();
+    userPortal.refresh();
+    userNode = userPortal.getNode(userPortal.getNavigation(TEST_USER_PORTAL_SITE_KEY),
+                                  Scope.ALL,
+                                  UserNodeFilterConfig.builder().build(),
+                                  null)
+                         .getChild("foo");
+    assertNull(userNode.getResolvedDescription());
+    assertEquals("Bar", userNode.getResolvedLabel());
   }
 
   private void createTestedNavigation() {
