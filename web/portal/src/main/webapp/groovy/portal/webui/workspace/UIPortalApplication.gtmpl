@@ -96,6 +96,10 @@
     // No page background color, or the Branding and Theme default: the login related pages show white in light (social SidebarLogin skin)
     bodyClasses += " default-page-background-color";
   }
+  if ("REVERSED".equals(rcontext.getPortalConfig()?.getProperty("mobileOrder"))) {
+    // The site's default order of its section columns on mobile, consumed by the skin
+    bodyClasses += " section-mobile-order-reversed";
+  }
   def bodyStyle = "";
   // once the theme services are ready, the theme stylesheet declares the page background and width of each version
   if (!brandingService.isPageStyleInStylesheet()) {

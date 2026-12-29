@@ -84,6 +84,18 @@ public class MappedAttributes {
 
   public static final Key<String>  ICON_COLOR                 = Key.create("icon-color", ValueType.STRING);
 
+  public static final Key<String>  MOBILE_ORDER               = Key.create("mobile-order", ValueType.STRING);
+
+  public static final Key<String>  ANCHOR                     = Key.create("anchor", ValueType.STRING);
+
+  public static final Key<String>  TOPBAR_STYLE               = Key.create("topbar-style", ValueType.STRING);
+
+  public static final Key<String>  DECORATION                 = Key.create("decoration", ValueType.STRING);
+
+  public static final Key<String>  DECORATION_COLOR           = Key.create("decoration-color", ValueType.STRING);
+
+  public static final Key<String>  DECORATION_POSITION        = Key.create("decoration-position", ValueType.STRING);
+
   public static final Key<String>  TEXT_TITLE_BACKGROUND_COLOR = Key.create("text-title-background-color", ValueType.STRING);
 
   public static final Key<String>  TEXT_TITLE_BACKGROUND_IMAGE = Key.create("text-title-background-image", ValueType.STRING);

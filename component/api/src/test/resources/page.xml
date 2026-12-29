@@ -31,6 +31,14 @@
       mobile-columns-style="true"
       sticky-beahvior="true">
       <access-permissions>Everyone</access-permissions>
+      <css-style>
+        <mobile-order>REVERSED</mobile-order>
+        <anchor>controlled-ai</anchor>
+        <topbar-style>DARK</topbar-style>
+        <decoration>STAINS</decoration>
+        <decoration-color>#E4EDF8FF</decoration-color>
+        <decoration-position>BOTH</decoration-position>
+      </css-style>
       <column
         col-span="9"
         cssClass="TEST-column-class"

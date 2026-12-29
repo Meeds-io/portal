@@ -294,6 +294,56 @@ public class LayoutStorageTest extends AbstractDAOTest {
     assertEquals("#AABBCC", loadedStyle.getIconColor());
   }
 
+  public void testSectionOptionsPersistedAndReloaded() {
+    ModelStyle style = new ModelStyle();
+    style.setMobileOrder("REVERSED");
+    style.setAnchor("controlled-ai");
+    style.setTopbarStyle("DARK");
+    style.setDecoration("CIRCLES");
+    style.setDecorationColor("#E4EDF8FF");
+    style.setDecorationPosition("BOTH");
+
+    ContainerData containerData = new ContainerData(null,
+                                                    "testSectionOptions",
+                                                    "testSectionOptions",
+                                                    null,
+                                                    "system:/groovy/portal/webui/container/UIContainer.gtmpl",
+                                                    null,
+                                                    null,
+                                                    null,
+                                                    null,
+                                                    null,
+                                                    null,
+                                                    null,
+                                                    style,
+                                                    null,
+                                                    Collections.emptyList(),
+                                                    Collections.emptyList());
+
+    List<ComponentEntity> saved = layoutStorage.saveChildren(new JSONArray(),
+                                                             Collections.<ComponentData> singletonList(containerData));
+    assertEquals(1, saved.size());
+    restartTransaction();
+
+    ContainerEntity savedEntity = (ContainerEntity) saved.get(0);
+    // The keys pages already store are part of the contract
+    assertTrue(savedEntity.getProperties(), savedEntity.getProperties().contains("\"mobile-order\":\"REVERSED\""));
+    assertTrue(savedEntity.getProperties(), savedEntity.getProperties().contains("\"topbar-style\":\"DARK\""));
+    JSONArray body = new JSONArray();
+    body.add(savedEntity.toJSON());
+
+    List<ComponentData> loaded = layoutStorage.buildChildren(body);
+    assertEquals(1, loaded.size());
+    ModelStyle loadedStyle = ((ContainerData) loaded.get(0)).getCssStyle();
+    assertNotNull(loadedStyle);
+    assertEquals("REVERSED", loadedStyle.getMobileOrder());
+    assertEquals("controlled-ai", loadedStyle.getAnchor());
+    assertEquals("DARK", loadedStyle.getTopbarStyle());
+    assertEquals("CIRCLES", loadedStyle.getDecoration());
+    assertEquals("#E4EDF8FF", loadedStyle.getDecorationColor());
+    assertEquals("BOTH", loadedStyle.getDecorationPosition());
+  }
+
   public void testApplicationMarginsPersistedAndReloaded() {
     // default margins of the applications of a page, stored as app-margin-* attributes
     ApplicationBackgroundStyle appStyle = new ApplicationBackgroundStyle();
