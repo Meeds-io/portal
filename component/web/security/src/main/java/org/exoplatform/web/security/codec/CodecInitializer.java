@@ -91,6 +91,14 @@ public class CodecInitializer implements Startable {
     this.codecFileRelativePath = getParamValue(initParams, CODECKEY_RELATIVE_PATH_PARAM, "/codec/codeckey.txt");
   }
 
+  /**
+   * Checks that the codec key of this node is the one the database knows: the
+   * check value, a fixed word encoded with the key, is stored by the first node
+   * of a cluster to start, and the first value stored stays. It is read from the
+   * store, never from a cache. The start stops when the key of this node gives
+   * another value than the stored one, and when the value can be neither stored
+   * nor read.
+   */
   @Override
   public void start() {
     if (settingService == null) {
@@ -98,15 +106,17 @@ public class CodecInitializer implements Startable {
     }
     try {
       String encodedInitKey = getCodec().encode(INIT_KEY);
-      SettingValue<?> settingValue = settingService.get(CONTEXT, SCOPE, INIT_KEY);
-      if (settingValue == null || settingValue.getValue() == null) {
-        settingService.set(CONTEXT, SCOPE, INIT_KEY, SettingValue.create(encodedInitKey));
-      } else {
-        String savedEncodedInitKey = settingValue.getValue().toString();
-        if (!StringUtils.equals(savedEncodedInitKey, encodedInitKey)) {
-          throw new CodecKeyChangedException("Symetric-Key " + codecFileRelativePath
-              + " used to encrypt/decrypt sensitive data seems to be changed. This may lead to data inconsistency.");
+      SettingValue<?> settingValue = settingService.getFromStore(CONTEXT, SCOPE, INIT_KEY);
+      if (settingValue == null) {
+        if (settingService.setIfAbsent(CONTEXT, SCOPE, INIT_KEY, SettingValue.create(encodedInitKey))) {
+          return;
         }
+        // Another node stored its own first
+        settingValue = settingService.getFromStore(CONTEXT, SCOPE, INIT_KEY);
+      }
+      if (settingValue == null || !encodedInitKey.equals(settingValue.getValue())) {
+        throw new CodecKeyChangedException("Symetric-Key " + codecFileRelativePath
+            + " used to encrypt/decrypt sensitive data seems to be changed. This may lead to data inconsistency.");
       }
     } catch (RuntimeException e) {
       // Must rethrow the exception to stop server startup
