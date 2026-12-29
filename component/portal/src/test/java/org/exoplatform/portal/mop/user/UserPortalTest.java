@@ -208,23 +208,58 @@ public class UserPortalTest extends AbstractConfigTest {
     assertNull(userNode.getResolvedDescription());
     assertEquals("Bar", userNode.getResolvedLabel());
 
-    // a user whose language stores a name and no description reads the default language's
-    Locale defaultLocale = getContainer().getComponentInstanceOfType(LocaleConfigService.class)
-                                         .getDefaultLocaleConfig()
-                                         .getLocale();
-    Locale userLocale = Locale.ENGLISH.equals(defaultLocale) ? Locale.GERMAN : Locale.ENGLISH;
-    descriptionService.setDescriptions(foo.getId(),
-                                       Map.of(userLocale, new State("Bar", null), defaultLocale, new State("Truc", "Équipes")));
+    // the default language is set, so each step of the name fallback is told from the next
+    LocaleConfigService localeConfigService = getContainer().getComponentInstanceOfType(LocaleConfigService.class);
+    localeConfigService.saveDefaultLocaleConfig("fr");
+    try {
+      Locale arabic = Locale.forLanguageTag("ar");
+      // a user whose language stores a name and no description reads the default language's description
+      UserNode node = resolveForGerman(descriptionService,
+                                       foo.getId(),
+                                       Map.of(Locale.GERMAN, new State("Bar", null), Locale.FRENCH, new State("Truc", "Équipes")));
+      assertEquals("Bar", node.getResolvedLabel());
+      assertEquals("Équipes", node.getResolvedDescription());
+
+      // a user whose language stores a description and no name: the default language's name
+      node = resolveForGerman(descriptionService,
+                              foo.getId(),
+                              Map.of(Locale.GERMAN,
+                                     new State(null, "Teams"),
+                                     Locale.FRENCH,
+                                     new State("Truc", null),
+                                     Locale.ENGLISH,
+                                     new State("Squads", null),
+                                     arabic,
+                                     new State("Fira", null)));
+      assertEquals("Truc", node.getResolvedLabel());
+      assertEquals("Teams", node.getResolvedDescription());
+
+      // no name in the user's nor the default language: the English one before any other
+      node = resolveForGerman(descriptionService,
+                              foo.getId(),
+                              Map.of(Locale.ENGLISH, new State("Squads", null), arabic, new State("Fira", null)));
+      assertEquals("Squads", node.getResolvedLabel());
+
+      // else the first language, by tag, that stores a name (a map of cs and ar iterates cs first)
+      node = resolveForGerman(descriptionService,
+                              foo.getId(),
+                              Map.of(Locale.forLanguageTag("cs"), new State("Týmy", null), arabic, new State("Fira", null)));
+      assertEquals("Fira", node.getResolvedLabel());
+    } finally {
+      localeConfigService.saveDefaultLocaleConfig(null);
+    }
+  }
+
+  private UserNode resolveForGerman(DescriptionService descriptionService, String nodeId, Map<Locale, State> descriptions) {
+    descriptionService.setDescriptions(nodeId, descriptions);
     restartTransaction();
-    UserPortalImpl otherUserPortal = (UserPortalImpl) portalConfigService.getUserPortalConfig("classic", "root", userLocale)
-                                                                         .getUserPortal();
-    userNode = otherUserPortal.getNode(otherUserPortal.getNavigation(TEST_USER_PORTAL_SITE_KEY),
-                                       Scope.ALL,
-                                       UserNodeFilterConfig.builder().build(),
-                                       null)
-                              .getChild("foo");
-    assertEquals("Bar", userNode.getResolvedLabel());
-    assertEquals("Équipes", userNode.getResolvedDescription());
+    UserPortalImpl germanUserPortal = (UserPortalImpl) portalConfigService.getUserPortalConfig("classic", "root", Locale.GERMAN)
+                                                                          .getUserPortal();
+    return germanUserPortal.getNode(germanUserPortal.getNavigation(TEST_USER_PORTAL_SITE_KEY),
+                                    Scope.ALL,
+                                    UserNodeFilterConfig.builder().build(),
+                                    null)
+                           .getChild("foo");
   }
 
   private void createTestedNavigation() {

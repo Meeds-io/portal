@@ -20,8 +20,11 @@ package org.exoplatform.portal.mop.user;
 
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Locale;
+import java.util.Map;
 import java.util.ResourceBundle;
+import java.util.stream.Stream;
 
 import org.apache.commons.lang3.StringUtils;
 
@@ -201,8 +204,12 @@ public class UserNode {
       Locale portalLocale = owner.navigation.portal.getLocale();
       DescriptionStorage descriptionStorage = ExoContainerContext.getService(DescriptionStorage.class);
       org.exoplatform.portal.mop.State description = descriptionStorage.resolveDescription(id, portalLocale, userLocale);
-      if (description != null && description.getName() != null) {
-        resolvedLabel = description.getName();
+      String name = description == null ? null : description.getName();
+      if (name == null) {
+        name = resolveStoredName(descriptionStorage, id);
+      }
+      if (name != null) {
+        resolvedLabel = name;
       }
     }
 
@@ -232,6 +239,31 @@ public class UserNode {
       description = defaultLocaleConfig == null ? null : resolveDescription(descriptionStorage, id, defaultLocaleConfig.getLocale());
     }
     return description;
+  }
+
+  /**
+   * A language may store a description and no name: when the user's language
+   * stores no name, the name comes, as in the left menu, from the default
+   * language, else from English, else from the first language, by tag, that
+   * stores one; null when none does, the node's own label then applies
+   */
+  private String resolveStoredName(DescriptionStorage descriptionStorage, String id) {
+    Map<Locale, org.exoplatform.portal.mop.State> descriptions = descriptionStorage.getDescriptions(id);
+    if (descriptions == null || descriptions.isEmpty()) {
+      return null;
+    }
+    LocaleConfig defaultLocaleConfig = ExoContainerContext.getService(LocaleConfigService.class).getDefaultLocaleConfig();
+    return Stream.concat(Stream.of(defaultLocaleConfig == null ? null : defaultLocaleConfig.getLocale(),
+                                   ResourceBundleService.DEFAULT_CROWDIN_LOCALE)
+                               .map(descriptions::get),
+                         descriptions.entrySet()
+                                     .stream()
+                                     .sorted(Comparator.comparing(entry -> entry.getKey().toLanguageTag()))
+                                     .map(Map.Entry::getValue))
+                 .filter(state -> state != null && state.getName() != null)
+                 .map(org.exoplatform.portal.mop.State::getName)
+                 .findFirst()
+                 .orElse(null);
   }
 
   private String resolveDescription(DescriptionStorage descriptionStorage, String id, Locale locale) {
