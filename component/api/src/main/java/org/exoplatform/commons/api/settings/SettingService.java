@@ -76,6 +76,39 @@ public interface SettingService {
   }
 
   /**
+   * Replaces the value of the key that is composed by context, scope, key, only
+   * when the stored value equals the expected one, compared as text and case
+   * sensitively. The call that replaces the value answers true, and a call that
+   * finds another value, or no value at all, answers false and stores nothing,
+   * whichever node of the cluster wrote what is stored. A call that could not
+   * replace the value, nor find the stored one, fails with an exception, unlike
+   * {@link #set(Context, Scope, String, SettingValue)}, whose failure may only
+   * be logged. A key with no value is stored with
+   * {@link #setIfAbsent(Context, Scope, String, SettingValue)}. This default
+   * fails: an implementation that stores the value overrides it with a check
+   * that the nodes of the cluster share, since a check that is not atomic would
+   * give a guarantee it does not hold.
+   * <p>
+   * No transaction may be active on the calling thread: the call commits its
+   * own. An implementation fails with an {@link IllegalStateException} when one
+   * is active.
+   *
+   * @param context The context with which the specified value is associated.
+   * @param scope The scope with which the specified value is associated.
+   * @param key The key with which the specified value is associated.
+   * @param expected The value that must be stored for the replacement to happen.
+   * @param value The value to store.
+   * @return true when this call stored the value, false when the stored value
+   *         is not the expected one or when the key has no value
+   * @throws IllegalStateException when a transaction is active on the calling
+   *           thread
+   * @LevelAPI Experimental
+   */
+  default boolean replace(Context context, Scope scope, String key, SettingValue<?> expected, SettingValue<?> value) {
+    throw new UnsupportedOperationException("This setting service can't replace a value only when it holds the expected one");
+  }
+
+  /**
    * Removes a value associated with a specified composite key.
    *
    * @param context The context with which the specified value is associated.
@@ -141,7 +174,9 @@ public interface SettingService {
    * Gets the value associated with a specified composite key (context, scope,
    * key) from the store, never from a cache, like
    * {@link #getOrThrow(Context, Scope, String)} for a read that could not be
-   * completed. This default delegates to
+   * completed. A request that has already read or written the setting gets the
+   * stored value too; inside an active transaction, the value is the one this
+   * transaction sees. This default delegates to
    * {@link #getOrThrow(Context, Scope, String)}: an implementation that reads a
    * cache there overrides this method.
    *
