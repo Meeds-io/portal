@@ -509,7 +509,9 @@ public abstract class BaseResourceBundleService implements ResourceBundleService
      * @return the bundle; {@link ExoResourceBundle#NULL_OBJECT} when there is
      *         none, which the cache keeps; or null when the load failed, which
      *         the cache doesn't keep. Several bundles merged are kept even when
-     *         the load of one of them failed, without that one
+     *         the load of one of them failed: without that one when it is read
+     *         from the store, without that one and those after it when it is
+     *         read from the class path
      */
     abstract ResourceBundle get(String id);
   }
