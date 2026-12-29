@@ -18,8 +18,11 @@
  */
 package org.exoplatform.portal.webui.container;
 
+import org.apache.commons.lang3.StringUtils;
+
 import org.exoplatform.portal.application.PortalRequestContext;
 import org.exoplatform.portal.webui.portal.UIPortalComponent;
+import org.exoplatform.portal.webui.util.PortalDataMapper;
 import org.exoplatform.webui.application.WebuiRequestContext;
 import org.exoplatform.webui.config.annotation.ComponentConfig;
 
@@ -41,6 +44,9 @@ public class UIContainer extends UIPortalComponent {
   protected String           cssClass;
 
   protected String           profiles;
+
+  /** What the logs name this container with */
+  private String             logReference;
 
   public String getStorageId() {
     return storageId;
@@ -80,6 +86,23 @@ public class UIContainer extends UIPortalComponent {
 
   public void setProfiles(String profiles) {
     this.profiles = profiles;
+  }
+
+  public void setLogReference(String logReference) {
+    this.logReference = logReference;
+  }
+
+  /**
+   * The template set on the container is displayed when the resolver of its
+   * prefix finds its file. A blank one leaves the component its own template,
+   * and a component that has none takes the default container template
+   */
+  @Override
+  public String getTemplate() {
+    if (StringUtils.isBlank(template)) {
+      return StringUtils.defaultIfBlank(super.getTemplate(), PortalDataMapper.DEFAULT_CONTAINER_TEMPLATE);
+    }
+    return PortalDataMapper.getDisplayedTemplate(template, logReference == null ? "with id '" + getId() + "'" : logReference);
   }
 
   public String getPermissionClasses() {
