@@ -111,24 +111,20 @@ public class JPASettingServiceImpl implements SettingService {
         scopeEntity = settingScopeDAO.create(scopeEntity);
       }
 
-      SettingsEntity settingsEntity = null;
-      if (contextAndScopeFound) {
-        // If context or scope not found, the setting doesn't exist consequently
-        // So no need to request database for the setting
-        settingsEntity = settingsDAO.getSettingByContextAndScopeAndKey(context.getName(),
-                                                                       context.getId(),
-                                                                       scope.getName(),
-                                                                       scope.getId(),
-                                                                       key);
-      }
-      if (settingsEntity == null) {
+      // If context or scope not found, the setting doesn't exist consequently
+      // So no need to request database for the setting. The value is compared
+      // with the stored one, not with the one of an entity that the request holds
+      boolean stored = contextAndScopeFound && settingsDAO.updateStoredValue(context.getName(),
+                                                                             context.getId(),
+                                                                             scope.getName(),
+                                                                             scope.getId(),
+                                                                             key,
+                                                                             value.getValue().toString());
+      if (!stored) {
         settingsDAO.create(new SettingsEntity().setScope(scopeEntity)
                                                .setContext(contextEntity)
                                                .setName(key)
                                                .setValue(value.getValue().toString()));
-      } else {
-        settingsEntity.setValue(value.getValue().toString());
-        settingsDAO.update(settingsEntity);
       }
 
       // broadcast event
@@ -181,6 +177,40 @@ public class JPASettingServiceImpl implements SettingService {
         return false;
       }
       throw e;
+    }
+    SettingData data = new SettingData(EventType.SETTING_SET, new SettingKey(context, scope, key), value);
+    eventManager.broadcastEvent(new Event<JPASettingServiceImpl, SettingData>(data.getEventType().toString(), this, data));
+    return true;
+  }
+
+  /**
+   * {@inheritDoc}
+   * <p>
+   * The database decides: the setting's row is locked, its value compared with
+   * the expected one as text, case sensitively, and replaced, in one
+   * transaction. Of the calls that expect the same value, on any node of the
+   * cluster, one replaces it.
+   * <p>
+   * A row that holds no value reads as an empty text and is never replaced, as
+   * the database finds no value in it that equals the expected one.
+   * <p>
+   * It must be called with no transaction active, so that the replacement is
+   * committed when the call answers.
+   *
+   * @throws IllegalStateException when a transaction is active on the current
+   *           thread
+   */
+  @Override
+  public boolean replace(Context context, Scope scope, String key, SettingValue<?> expected, SettingValue<?> value) {
+    validateContextArgument(context);
+    validateScopeArgument(scope);
+    validateArgumentNullability(key, "setting name is null");
+    validateArgumentNullability(expected, "expected setting value is null");
+    validateArgumentNullability(value, "setting value is null");
+    checkNoTransactionActive();
+
+    if (!replaceIfExpected(context, scope, key, expected.getValue().toString(), value.getValue().toString())) {
+      return false;
     }
     SettingData data = new SettingData(EventType.SETTING_SET, new SettingKey(context, scope, key), value);
     eventManager.broadcastEvent(new Event<JPASettingServiceImpl, SettingData>(data.getEventType().toString(), this, data));
@@ -243,6 +273,10 @@ public class JPASettingServiceImpl implements SettingService {
 
   /**
    * {@inheritDoc}
+   * <p>
+   * The value is read alone, not the entity, of which the request may hold a
+   * former state: the answer also fills the cache that every request of this
+   * node reads.
    */
   @Override
   @ExoTransactional
@@ -251,15 +285,15 @@ public class JPASettingServiceImpl implements SettingService {
     validateScopeArgument(scope);
     validateArgumentNullability(key, "setting name is null");
 
-    SettingsEntity setting = settingsDAO.getSettingByContextAndScopeAndKey(context.getName(),
-                                                                           context.getId(),
-                                                                           scope.getName(),
-                                                                           scope.getId(),
-                                                                           key);
-    if (setting == null) {
+    List<String> values = settingsDAO.getStoredValues(context.getName(),
+                                                      context.getId(),
+                                                      scope.getName(),
+                                                      scope.getId(),
+                                                      key);
+    if (values.isEmpty()) {
       return null; // Property doesn't exist
     } else {
-      return SettingValue.create((String) setting.getValue());
+      return SettingValue.create(values.get(0));
     }
   }
 
@@ -431,11 +465,37 @@ public class JPASettingServiceImpl implements SettingService {
     return true;
   }
 
+  /**
+   * Replaces the value in a transaction of its own, which is committed when the
+   * method returns. It is the same mechanism as every write of this service,
+   * which a replacement of this annotation moves as a whole.
+   *
+   * @return true when the value was replaced, false when the stored one is not
+   *         the expected one or the setting is absent
+   */
+  @ExoTransactional
+  private boolean replaceIfExpected(Context context, Scope scope, String key, String expectedValue, String value) {
+    SettingsEntity setting = settingsDAO.getSettingByContextAndScopeAndKey(context.getName(),
+                                                                           context.getId(),
+                                                                           scope.getName(),
+                                                                           scope.getId(),
+                                                                           key);
+    if (setting != null) {
+      // The persistence context of the request may hold an older state of it,
+      // and the row stays locked until the commit
+      setting = settingsDAO.reload(setting);
+    }
+    // The database may compare text ignoring the case, this comparison does not:
+    // as the row is locked, the value compared is the one the update writes over
+    return setting != null && expectedValue.equals(setting.getValue())
+        && settingsDAO.replaceValue(setting, expectedValue, value);
+  }
+
   private void checkNoTransactionActive() {
     EntityManagerService entityManagerService = ExoContainerContext.getService(EntityManagerService.class);
     EntityManager entityManager = entityManagerService == null ? null : entityManagerService.getEntityManager();
     if (entityManager != null && entityManager.getTransaction().isActive()) {
-      throw new IllegalStateException("A setting can't be stored only when absent inside an active transaction");
+      throw new IllegalStateException("A setting can't be stored conditionally inside an active transaction");
     }
   }
 

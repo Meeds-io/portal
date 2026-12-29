@@ -18,6 +18,7 @@
  */
 package org.exoplatform.settings.jpa.dao.mock;
 
+import java.util.Collections;
 import java.util.List;
 
 import org.apache.commons.lang3.StringUtils;
@@ -66,6 +67,47 @@ public class InMemorySettingsDAO extends AbstractInMemoryDAO<SettingsEntity> imp
                        && StringUtils.equals(key, entity.getName()))
                    .findFirst()
                    .orElse(null);
+  }
+
+  @Override
+  public List<String> getStoredValues(String contextType,
+                                      String contextName,
+                                      String scopeType,
+                                      String scopeName,
+                                      String key) {
+    SettingsEntity setting = getSettingByContextAndScopeAndKey(contextType, contextName, scopeType, scopeName, key);
+    return setting == null ? Collections.emptyList() : Collections.singletonList(setting.getValue());
+  }
+
+  @Override
+  public boolean updateStoredValue(String contextType,
+                                   String contextName,
+                                   String scopeType,
+                                   String scopeName,
+                                   String key,
+                                   String value) {
+    SettingsEntity setting = getSettingByContextAndScopeAndKey(contextType, contextName, scopeType, scopeName, key);
+    if (setting == null) {
+      return false;
+    }
+    setting.setValue(value);
+    return true;
+  }
+
+  @Override
+  public SettingsEntity reload(SettingsEntity setting) {
+    return find(setting.getId());
+  }
+
+  @Override
+  public boolean replaceValue(SettingsEntity setting, String expectedValue, String value) {
+    synchronized (setting) {
+      if (!StringUtils.equals(setting.getValue(), expectedValue)) {
+        return false;
+      }
+      setting.setValue(value);
+      return true;
+    }
   }
 
   @Override
