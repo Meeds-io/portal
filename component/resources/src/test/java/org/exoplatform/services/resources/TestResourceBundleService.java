@@ -189,7 +189,7 @@ public class TestResourceBundleService extends AbstractKernelTest {
         assertEquals(4, service.dbReads.get());
     }
 
-    public void testChangedBundleIsSeenByEveryLanguage() throws Exception {
+    public void testChangedBundleIsSeenByEveryLanguage() {
         CountingResourceBundleService service = newCountingService();
         String name = "bundles.portal.added";
         assertNull(service.getResourceBundle(name, Locale.ENGLISH));
@@ -215,7 +215,7 @@ public class TestResourceBundleService extends AbstractKernelTest {
         assertNull(service.getResourceBundle(name, Locale.FRENCH));
     }
 
-    public void testMergedBundleFollowsItsBundles() throws Exception {
+    public void testMergedBundleFollowsItsBundles() {
         CountingResourceBundleService service = newCountingService();
         String name = "bundles.portal.merged";
         String[] names = { name, "bundles.portal.other" };
@@ -271,7 +271,7 @@ public class TestResourceBundleService extends AbstractKernelTest {
         }
     }
 
-    public void testFailedLoadIsNotKept() throws Exception {
+    public void testFailedLoadIsNotKept() {
         CountingResourceBundleService service = newCountingService();
         String name = "bundles.portal.broken";
         save(service, name, Locale.ENGLISH, "language=en");
@@ -282,7 +282,7 @@ public class TestResourceBundleService extends AbstractKernelTest {
         assertEquals("en", service.getResourceBundle(name, Locale.ENGLISH).getString("language"));
     }
 
-    public void testBundleSavedWhileLoadingIsSeen() throws Exception {
+    public void testBundleSavedWhileLoadingIsSeen() {
         CountingResourceBundleService service = newCountingService();
         String name = "bundles.portal.racing";
         CountDownLatch read = new CountDownLatch(1);
@@ -313,7 +313,7 @@ public class TestResourceBundleService extends AbstractKernelTest {
         assertEquals("fr", service.getResourceBundle(name, Locale.FRENCH).getString("language"));
     }
 
-    public void testMergeLoadedWhileABundleChangesIsNotKept() throws Exception {
+    public void testMergeLoadedWhileABundleChangesIsNotKept() {
         CountingResourceBundleService service = newCountingService();
         String name = "bundles.portal.merging";
         String[] names = { name };

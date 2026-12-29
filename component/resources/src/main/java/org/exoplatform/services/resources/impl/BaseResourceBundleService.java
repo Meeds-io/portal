@@ -90,7 +90,7 @@ public abstract class BaseResourceBundleService implements ResourceBundleService
 
   private volatile FutureCache<String, ResourceBundle, ResourceBundleContext> futureCache_;
 
-  private final Loader<String, ResourceBundle, ResourceBundleContext>         loader_     = (context, key) -> context.get(key);
+  private final Loader<String, ResourceBundle, ResourceBundleContext>         loader_     = ResourceBundleContext::get;
 
   private volatile List<String>                                               initResources_;
 
@@ -508,7 +508,8 @@ public abstract class BaseResourceBundleService implements ResourceBundleService
      *
      * @return the bundle; {@link ExoResourceBundle#NULL_OBJECT} when there is
      *         none, which the cache keeps; or null when the load failed, which
-     *         the cache doesn't keep
+     *         the cache doesn't keep. Several bundles merged are kept even when
+     *         the load of one of them failed, without that one
      */
     abstract ResourceBundle get(String id);
   }
