@@ -311,6 +311,15 @@ public final class EmailLayout {
   }
 
   /**
+   * @param link an address, or null
+   * @return true for an http or https address that a link of an email can point
+   *         to: one without any space, quote, &lt; or &gt;
+   */
+  public static boolean isWebLink(String link) {
+    return link != null && SAFE_LINK.matcher(link).matches() && !link.regionMatches(true, 0, "mailto:", 0, 7);
+  }
+
+  /**
    * The name of an entity (event, calendar, person, space) inside a sentence:
    * escaped, bold and in the link color, a link when the address is a safe
    * http or https one, plain bold text otherwise.
@@ -323,7 +332,7 @@ public final class EmailLayout {
     String text = escape(plain(label));
     String link = plain(url).trim();
     String style = "color:" + linkColor() + ";text-decoration:none;font-weight:bold;font-family:" + fontStack() + ";";
-    if (SAFE_LINK.matcher(link).matches() && !link.regionMatches(true, 0, "mailto:", 0, 7)) {
+    if (isWebLink(link)) {
       return "<a href=\"" + escape(link) + "\" target=\"_blank\" style=\"" + style + "\">" + text + "</a>";
     }
     return "<span style=\"" + style + "\">" + text + "</span>";
@@ -429,7 +438,7 @@ public final class EmailLayout {
   public static String actionLink(EmailBrand brand, String label, String href, boolean primary) {
     String text = escape(plain(label));
     String link = plain(href).trim();
-    if (!SAFE_LINK.matcher(link).matches() || link.regionMatches(true, 0, "mailto:", 0, 7)) {
+    if (!isWebLink(link)) {
       return text;
     }
     String fill = primary ? brand.getFillColor() : "#ffffff";
