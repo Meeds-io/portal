@@ -103,6 +103,19 @@ public class ModelStyle implements Serializable {
 
   private String            iconColor;
 
+  // Options of a page section, stored with its style
+  private String            mobileOrder;
+
+  private String            anchor;
+
+  private String            topbarStyle;
+
+  private String            decoration;
+
+  private String            decorationColor;
+
+  private String            decorationPosition;
+
   private String            textTitleBackgroundColor;
 
   private String            textTitleBackgroundImage;

@@ -967,6 +967,24 @@ public class LayoutStorage {
     if (attrs.containsKey(MappedAttributes.ICON_COLOR.getName())) {
       cssStyle.setIconColor((String) attrs.get(MappedAttributes.ICON_COLOR.getName()));
     }
+    if (attrs.containsKey(MappedAttributes.MOBILE_ORDER.getName())) {
+      cssStyle.setMobileOrder((String) attrs.get(MappedAttributes.MOBILE_ORDER.getName()));
+    }
+    if (attrs.containsKey(MappedAttributes.ANCHOR.getName())) {
+      cssStyle.setAnchor((String) attrs.get(MappedAttributes.ANCHOR.getName()));
+    }
+    if (attrs.containsKey(MappedAttributes.TOPBAR_STYLE.getName())) {
+      cssStyle.setTopbarStyle((String) attrs.get(MappedAttributes.TOPBAR_STYLE.getName()));
+    }
+    if (attrs.containsKey(MappedAttributes.DECORATION.getName())) {
+      cssStyle.setDecoration((String) attrs.get(MappedAttributes.DECORATION.getName()));
+    }
+    if (attrs.containsKey(MappedAttributes.DECORATION_COLOR.getName())) {
+      cssStyle.setDecorationColor((String) attrs.get(MappedAttributes.DECORATION_COLOR.getName()));
+    }
+    if (attrs.containsKey(MappedAttributes.DECORATION_POSITION.getName())) {
+      cssStyle.setDecorationPosition((String) attrs.get(MappedAttributes.DECORATION_POSITION.getName()));
+    }
     if (attrs.containsKey(MappedAttributes.TEXT_TITLE_BACKGROUND_COLOR.getName())) {
       cssStyle.setTextTitleBackgroundColor((String) attrs.get(MappedAttributes.TEXT_TITLE_BACKGROUND_COLOR.getName()));
     }
@@ -1210,6 +1228,24 @@ public class LayoutStorage {
     }
     if (StringUtils.isNotBlank(cssStyle.getIconColor())) {
       properties.put(MappedAttributes.ICON_COLOR.getName(), cssStyle.getIconColor());
+    }
+    if (StringUtils.isNotBlank(cssStyle.getMobileOrder())) {
+      properties.put(MappedAttributes.MOBILE_ORDER.getName(), cssStyle.getMobileOrder());
+    }
+    if (StringUtils.isNotBlank(cssStyle.getAnchor())) {
+      properties.put(MappedAttributes.ANCHOR.getName(), cssStyle.getAnchor());
+    }
+    if (StringUtils.isNotBlank(cssStyle.getTopbarStyle())) {
+      properties.put(MappedAttributes.TOPBAR_STYLE.getName(), cssStyle.getTopbarStyle());
+    }
+    if (StringUtils.isNotBlank(cssStyle.getDecoration())) {
+      properties.put(MappedAttributes.DECORATION.getName(), cssStyle.getDecoration());
+    }
+    if (StringUtils.isNotBlank(cssStyle.getDecorationColor())) {
+      properties.put(MappedAttributes.DECORATION_COLOR.getName(), cssStyle.getDecorationColor());
+    }
+    if (StringUtils.isNotBlank(cssStyle.getDecorationPosition())) {
+      properties.put(MappedAttributes.DECORATION_POSITION.getName(), cssStyle.getDecorationPosition());
     }
     if (StringUtils.isNotBlank(cssStyle.getTextTitleBackgroundColor())) {
       properties.put(MappedAttributes.TEXT_TITLE_BACKGROUND_COLOR.getName(), cssStyle.getTextTitleBackgroundColor());

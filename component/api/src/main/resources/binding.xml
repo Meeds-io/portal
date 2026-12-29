@@ -77,6 +77,12 @@
     <value name="text-subtitle-font-weight" field="textSubtitleFontWeight" usage="optional" />
     <value name="text-subtitle-font-style" field="textSubtitleFontStyle" usage="optional" />
     <value name="icon-color" field="iconColor" usage="optional" />
+    <value name="mobile-order" field="mobileOrder" usage="optional" />
+    <value name="anchor" field="anchor" usage="optional" />
+    <value name="topbar-style" field="topbarStyle" usage="optional" />
+    <value name="decoration" field="decoration" usage="optional" />
+    <value name="decoration-color" field="decorationColor" usage="optional" />
+    <value name="decoration-position" field="decorationPosition" usage="optional" />
   </mapping>
 
   <mapping class="org.exoplatform.portal.config.serialize.model.Preference" name="preference" label="preference">
