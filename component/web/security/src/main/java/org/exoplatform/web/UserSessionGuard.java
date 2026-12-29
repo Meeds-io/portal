@@ -67,10 +67,11 @@ import io.meeds.web.security.storage.SessionRevocationStorage;
  * evicted, a recent one included when no request has read it, and the
  * sessions it ended are then served again (SessionRevocationStorage).</li>
  * </ul>
- * Either way the session is invalidated, which ends it in every webapp, and
- * the sign-in is ended. A request that is served keeps its session and its
- * attributes; the only attribute written is the session's sign-in time, when
- * none is recorded for its user yet.
+ * Either way the sign-in is ended through the container logout, which
+ * invalidates the session of every webapp under the browser's session id, the
+ * request's own session being invalidated in any case. A request that is
+ * served keeps its session and its attributes; the only attribute written is
+ * the session's sign-in time, when none is recorded for its user yet.
  */
 public final class UserSessionGuard {
 
@@ -149,11 +150,26 @@ public final class UserSessionGuard {
     if (state == null
         || state.getIdentity() == null
         || IdentityConstants.ANONIM.equals(state.getIdentity().getUserId())
-        || !isSignInRevoked(request, getStoredUsername(state), cacheService)) {
+        || !isRevokedOrEnded(request, getStoredUsername(state), cacheService)) {
       return false;
     }
     endSession(request, response, conversationRegistry);
     return true;
+  }
+
+  /**
+   * @return true when the sign-in is revoked, or when the request's own
+   *         session ended meanwhile, by a request refused at the same time:
+   *         its sign-in is ended, so refused. This is known here and not in
+   *         {@link #isSignInRevoked}, whose other callers read "true" as "a
+   *         revocation is held"
+   */
+  private static boolean isRevokedOrEnded(HttpServletRequest request, String storedUsername, CacheService cacheService) {
+    try {
+      return isSignInRevoked(request, storedUsername, cacheService);
+    } catch (IllegalStateException _) {
+      return true;
+    }
   }
 
   /**
@@ -360,23 +376,78 @@ public final class UserSessionGuard {
   }
 
   /**
-   * Ends a sign-in without writing the response: the request's session is
-   * invalidated, which ends it in every webapp, and the request is logged out,
-   * which ends the sign-in shared by the webapps.
+   * Ends a sign-in without writing the response, as {@link #endSignIn(HttpServletRequest, HttpServletResponse, ConversationRegistry)}
+   * does with no response to hand to the container's logout, which the
+   * Tomcat container does not use
    *
    * @param request the request whose sign-in ends
    * @param conversationRegistry the conversation registry
    */
   public static void endSignIn(HttpServletRequest request, ConversationRegistry conversationRegistry) {
+    endSignIn(request, null, conversationRegistry);
+  }
+
+  /**
+   * Ends a sign-in without writing the response, through the logout of the
+   * container: each webapp holds its own session under the browser's session
+   * id, and invalidating the request's own session leaves the others signed
+   * in until a request reaches them. In a Spring Security webapp that session
+   * holds the user Spring Security saved, which the single sign-on of the
+   * container does not end. The logout invalidates the session of every
+   * webapp, then logs the request out, which ends the sign-in shared by the
+   * webapps.
+   * <p>
+   * The container logout is made for a request the container signed in (it has
+   * a remote user) and finds the browser's sessions by the request's own
+   * session: for a request with no session of this webapp, the container
+   * logout finds nothing and only the request is logged out, and for a request
+   * with no remote user it is not called; the own session, when there is one,
+   * is invalidated in every case. The request is logged out again only when
+   * the container logout left it signed in, a second logout of a request
+   * already logged out making the container open a new session. The sessions
+   * of the other webapps then end at their own next request, the guard
+   * checking every one against the revocation.
+   *
+   * @param request the request whose sign-in ends
+   * @param response the response of the request, handed to the container's
+   *          logout, which writes nothing on it; null is accepted
+   * @param conversationRegistry the conversation registry
+   */
+  public static void endSignIn(HttpServletRequest request,
+                               HttpServletResponse response,
+                               ConversationRegistry conversationRegistry) {
     HttpSession session = request.getSession(false);
     if (session != null) {
       conversationRegistry.unregister(new HttpSessionStateKey(session), false);
-      session.invalidate();
     }
     try {
-      request.logout();
-    } catch (ServletException e) {
-      LOG.debug("Cannot log out the request of a disabled, deleted or revoked user", e);
+      if (request.getRemoteUser() != null) {
+        try {
+          // The sessions of every webapp, the request's own included
+          ServletContainerFactory.getServletContainer().logout(request, response);
+        } catch (RuntimeException e) {
+          // The sessions of the other webapps stay signed in until their next
+          // request: the sign-in of this request still ends below
+          LOG.warn("Cannot end the sessions of every webapp of a disabled, deleted or revoked user: {}", e.toString());
+          LOG.debug("Container logout failure", e);
+        }
+      }
+    } finally {
+      // Whatever the container logout did, even when it failed with an error
+      if (session != null) {
+        try {
+          session.invalidate();
+        } catch (IllegalStateException _) {
+          // Already ended by the logout
+        }
+      }
+      if (request.getRemoteUser() != null) {
+        try {
+          request.logout();
+        } catch (ServletException e) {
+          LOG.debug("Cannot log out the request of a disabled, deleted or revoked user", e);
+        }
+      }
     }
   }
 
@@ -387,7 +458,7 @@ public final class UserSessionGuard {
   private static void endSession(HttpServletRequest request,
                                  HttpServletResponse response,
                                  ConversationRegistry conversationRegistry) throws IOException {
-    endSignIn(request, conversationRegistry);
+    endSignIn(request, response, conversationRegistry);
     LoginUtils.clearRememberMeCookie(request, response);
     if (isPortalNavigation(request)) {
       response.sendRedirect(request.getContextPath() + "/");
