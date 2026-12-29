@@ -47,6 +47,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import org.gatein.portal.idm.impl.credential.HashRefusedException;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -1109,6 +1110,45 @@ public class UserAccountServiceImplTest {
                  () -> userAccountService.updateUser(edit("Janet", "Doe", EMAIL, "fr", true, "LongEnough1"), Locale.ENGLISH, "admin"));
     verify(userHandler, never()).saveUser(any(), any(Boolean.class));
     assertNull(storedProfile);
+  }
+
+  /**
+   * A check that gets no turn to hash leaves the new password stored and
+   * unproven: it is reported as such, not as a password that was not stored,
+   * and nothing else is written
+   */
+  @Test
+  public void testUpdateUserReportsANewPasswordWhoseCheckGetsNoTurnToHash() throws Exception {
+    storedAccount(true);
+    // What the identity handler throws: the refused hash is the cause
+    IllegalStateException refusal = new IllegalStateException("Cannot authenticate user: jdoe; ",
+                                                              new HashRefusedException("no turn"));
+    when(userHandler.authenticate("jdoe", "LongEnough1")).thenThrow(refusal);
+    UserAccountUpdateException e = assertThrows(UserAccountUpdateException.class,
+                                                () -> userAccountService.updateUser(edit("Janet", "Doe", EMAIL, null, true, "LongEnough1"),
+                                                                                    Locale.ENGLISH,
+                                                                                    "admin"));
+    assertEquals(UserAccountService.USER_PASSWORD_NOT_CHECKED, e.getMessage());
+
+    storedAccount(false);
+    when(userHandler.authenticateDB(any(), eq("LongEnough1"))).thenThrow(refusal);
+    e = assertThrows(UserAccountUpdateException.class,
+                     () -> userAccountService.updateUser(edit("Janet", "Doe", EMAIL, null, false, "LongEnough1"),
+                                                         Locale.ENGLISH,
+                                                         "admin"));
+    assertEquals(UserAccountService.USER_PASSWORD_NOT_CHECKED, e.getMessage());
+
+    // Any other failure of the check keeps its former code
+    storedAccount(true);
+    doThrow(new IllegalStateException("Cannot authenticate user: jdoe; ",
+                                      new IllegalStateException("store down"))).when(userHandler)
+                                                                               .authenticate("jdoe", "LongEnough1");
+    e = assertThrows(UserAccountUpdateException.class,
+                     () -> userAccountService.updateUser(edit("Janet", "Doe", EMAIL, null, true, "LongEnough1"),
+                                                         Locale.ENGLISH,
+                                                         "admin"));
+    assertEquals(UserAccountService.USER_PASSWORD_NOT_STORED, e.getMessage());
+    verify(userHandler, never()).saveUser(any(), any(Boolean.class));
   }
 
   /**

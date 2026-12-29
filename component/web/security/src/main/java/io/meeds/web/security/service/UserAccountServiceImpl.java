@@ -28,6 +28,7 @@ import java.util.Objects;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.exception.ExceptionUtils;
+import org.gatein.portal.idm.impl.credential.HashRefusedException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
@@ -588,7 +589,11 @@ public class UserAccountServiceImpl implements UserAccountService {
     } catch (UserAccountUpdateException e) {
       throw e;
     } catch (Exception e) {
-      throw new UserAccountUpdateException(USER_PASSWORD_NOT_STORED, e);
+      // A check that got no turn to hash says nothing about the stored password
+      throw new UserAccountUpdateException(ExceptionUtils.indexOfType(e, HashRefusedException.class) < 0 ?
+                                           USER_PASSWORD_NOT_STORED :
+                                           USER_PASSWORD_NOT_CHECKED,
+                                           e);
     }
   }
 
