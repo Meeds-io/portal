@@ -26,8 +26,8 @@ package io.meeds.portal.security.service;
  * browser of a user who changed their own credentials goes on.
  * <p>
  * Each session signed in before the call ends at its next request, which is
- * refused as the request of a disabled user is: its session is invalidated,
- * which ends it in every webapp, a page navigation is redirected to the portal
+ * refused as the request of a disabled user is: the sign-in ends through the
+ * container logout, which invalidates the session of every webapp, a page navigation is redirected to the portal
  * root and any other request is answered 401. The user's remember-me tokens
  * are deleted, and {@link #SESSIONS_REVOKED_EVENT} is broadcast so that the
  * features holding other credentials of the user (OAuth grants) end them too.

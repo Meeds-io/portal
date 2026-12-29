@@ -24,6 +24,7 @@ import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -32,11 +33,15 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.MockedStatic;
 
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
+
+import org.gatein.wci.ServletContainer;
+import org.gatein.wci.ServletContainerFactory;
 
 import org.exoplatform.container.PortalContainer;
 import org.exoplatform.services.organization.OrganizationService;
@@ -107,6 +112,22 @@ public class UserSessionGuardTest {
     verify(response).addCookie(cookie.capture());
     assertTrue(cookie.getValue().getMaxAge() == 0);
     verify(response).sendRedirect("/portal/");
+  }
+
+  @Test
+  public void testTheSessionOfADeletedUserEndsInEveryWebapp() throws Exception {
+    ServletContainer servletContainer = mock(ServletContainer.class);
+    when(request.getRemoteUser()).thenReturn("john");
+    when(request.getMethod()).thenReturn("POST");
+    try (MockedStatic<ServletContainerFactory> factory = mockStatic(ServletContainerFactory.class)) {
+      factory.when(ServletContainerFactory::getServletContainer).thenReturn(servletContainer);
+
+      assertTrue(guard(new ConversationState(new Identity("john"))));
+
+      verify(servletContainer).logout(request, response);
+      verify(session).invalidate();
+      verify(response).sendError(HttpServletResponse.SC_UNAUTHORIZED);
+    }
   }
 
   @Test
