@@ -245,15 +245,55 @@ public class UserPortalTest extends AbstractConfigTest {
                               foo.getId(),
                               Map.of(Locale.forLanguageTag("cs"), new State("Týmy", null), arabic, new State("Fira", null)));
       assertEquals("Fira", node.getResolvedLabel());
+
+      // a description follows the same order: the default language's, else the English one, else the first by tag
+      node = resolveForGerman(descriptionService,
+                              foo.getId(),
+                              Map.of(Locale.FRENCH,
+                                     new State(null, "Nos équipes"),
+                                     Locale.ENGLISH,
+                                     new State(null, "Our teams"),
+                                     arabic,
+                                     new State(null, "Firaquna")));
+      assertEquals("Nos équipes", node.getResolvedDescription());
+      node = resolveForGerman(descriptionService,
+                              foo.getId(),
+                              Map.of(Locale.ENGLISH, new State(null, "Our teams"), arabic, new State(null, "Firaquna")));
+      assertEquals("Our teams", node.getResolvedDescription());
+      node = resolveForGerman(descriptionService,
+                              foo.getId(),
+                              Map.of(Locale.forLanguageTag("cs"), new State(null, "Naše týmy"), arabic, new State(null, "Firaquna")));
+      assertEquals("Firaquna", node.getResolvedDescription());
+
+      // a regional language that stores one text only: the other one comes from its base language
+      Locale swissGerman = Locale.forLanguageTag("de-CH");
+      node = resolveFor(descriptionService,
+                        foo.getId(),
+                        swissGerman,
+                        Map.of(swissGerman,
+                               new State(null, "Unsere Teams"),
+                               Locale.GERMAN,
+                               new State("Mannschaften", "Teams"),
+                               Locale.ENGLISH,
+                               new State("Squads", null)));
+      assertEquals("Mannschaften", node.getResolvedLabel());
+      assertEquals("Unsere Teams", node.getResolvedDescription());
     } finally {
       localeConfigService.saveDefaultLocaleConfig(null);
     }
   }
 
   private UserNode resolveForGerman(DescriptionService descriptionService, String nodeId, Map<Locale, State> descriptions) {
+    return resolveFor(descriptionService, nodeId, Locale.GERMAN, descriptions);
+  }
+
+  private UserNode resolveFor(DescriptionService descriptionService,
+                              String nodeId,
+                              Locale locale,
+                              Map<Locale, State> descriptions) {
     descriptionService.setDescriptions(nodeId, descriptions);
     restartTransaction();
-    UserPortalImpl germanUserPortal = (UserPortalImpl) portalConfigService.getUserPortalConfig("classic", "root", Locale.GERMAN)
+    UserPortalImpl germanUserPortal = (UserPortalImpl) portalConfigService.getUserPortalConfig("classic", "root", locale)
                                                                           .getUserPortal();
     return germanUserPortal.getNode(germanUserPortal.getNavigation(TEST_USER_PORTAL_SITE_KEY),
                                     Scope.ALL,
