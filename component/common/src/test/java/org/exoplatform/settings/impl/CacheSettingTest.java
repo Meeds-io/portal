@@ -19,6 +19,10 @@
 package org.exoplatform.settings.impl;
 
 import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.junit.Assert.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
 import java.util.concurrent.CountDownLatch;
@@ -43,6 +47,7 @@ import org.exoplatform.services.security.ConversationState;
 import org.exoplatform.services.security.Identity;
 import org.exoplatform.settings.cache.CacheSettingServiceImpl;
 import org.exoplatform.settings.cache.NullSettingValue;
+import org.exoplatform.settings.jpa.JPASettingServiceImpl;
 
 import jakarta.persistence.EntityTransaction;
 
@@ -182,6 +187,36 @@ public class CacheSettingTest extends BaseTestCase {
     assertNull(settingCache.get(key));
     assertEquals("first", settingService.getOrThrow(Context.GLOBAL, Scope.GLOBAL, "storedOnce").getValue());
     settingService.remove(Context.GLOBAL, Scope.GLOBAL, "storedOnce");
+  }
+
+  /**
+   * A write whose answer is lost may be stored: the key is evicted all the
+   * same.
+   */
+  public void testFailedConditionalWriteEvictsTheKey() {
+    JPASettingServiceImpl store = mock(JPASettingServiceImpl.class);
+    when(store.setIfAbsent(any(), any(), any(), any())).thenThrow(new IllegalStateException("answer lost"));
+    when(store.replace(any(), any(), any(), any(), any())).thenThrow(new IllegalStateException("answer lost"));
+    CacheSettingServiceImpl service = new CacheSettingServiceImpl(store, getService(CacheService.class));
+    SettingKey key = new SettingKey(Context.GLOBAL, Scope.GLOBAL, "lostAnswer");
+
+    settingCache.put(key, NullSettingValue.getInstance());
+    assertThrows(IllegalStateException.class,
+                 () -> service.setIfAbsent(Context.GLOBAL, Scope.GLOBAL, "lostAnswer", SettingValue.create("first")));
+    assertNull(settingCache.get(key));
+
+    settingCache.put(key, NullSettingValue.getInstance());
+    assertThrows(IllegalStateException.class,
+                 () -> service.replace(Context.GLOBAL,
+                                       Scope.GLOBAL,
+                                       "lostAnswer",
+                                       SettingValue.create("first"),
+                                       SettingValue.create("second")));
+    assertNull(settingCache.get(key));
+
+    // A call refused for a missing argument keeps the refusal of the store
+    assertThrows(IllegalArgumentException.class,
+                 () -> settingService.setIfAbsent(null, Scope.GLOBAL, "lostAnswer", SettingValue.create("first")));
   }
 
   public void testGetFromStoreIgnoresAnAbsentValueHeldByTheCache() {
