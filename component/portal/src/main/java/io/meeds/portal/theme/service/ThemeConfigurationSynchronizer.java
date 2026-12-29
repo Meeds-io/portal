@@ -27,6 +27,7 @@ import static io.meeds.portal.theme.service.ThemeService.FAVICON_COLUMN;
 import static io.meeds.portal.theme.service.ThemeService.LOGO_COLUMN;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -115,7 +116,8 @@ public class ThemeConfigurationSynchronizer implements ApplicationListener<Conte
 
   /**
    * The startup sequence: configuration (locked), file copies (unlocked),
-   * import (locked), then the legacy tertiary color's delete and the flag.
+   * import (locked), deletion of the unused copies, then the legacy tertiary
+   * color's delete and the flag.
    */
   public void synchronize() {
     try {
@@ -150,18 +152,33 @@ public class ThemeConfigurationSynchronizer implements ApplicationListener<Conte
     }
     if (sync != null) {
       ImportPlan plan = null;
+      List<Long> unusedCopies = List.of();
       try {
-        plan = planImport(sync);
-        importInTransaction(plan).forEach(themeFileStorage::deleteFile);
+        plan = prepareImport(sync);
+        unusedCopies = importInTransaction(plan);
       } catch (Exception e) {
         LOG.error("The legacy branding and the configured default files could not be imported, the next start retries", e);
-        if (plan != null) {
-          plan.getAllCopies().forEach(themeFileStorage::deleteFile);
+        if (plan != null && plan.isWritten()) {
+          LOG.warn("The copies {} of the branding files are kept: the import may be committed", plan.getAllCopies());
+        } else if (plan != null) {
+          unusedCopies = plan.getAllCopies();
         }
       }
+      deleteUnusedCopies(unusedCopies);
     }
     legacyImporter.deleteTertiaryColor();
     themeStorage.evictAll();
+  }
+
+  /** A failure only leaves orphan files: it doesn't stop the start. */
+  private void deleteUnusedCopies(List<Long> fileIds) {
+    if (!fileIds.isEmpty()) {
+      try {
+        deleteFiles(fileIds);
+      } catch (Exception e) {
+        LOG.warn("The unused copies {} of the branding files could not be deleted, they are left as orphans", fileIds, e);
+      }
+    }
   }
 
   /**
@@ -184,6 +201,25 @@ public class ThemeConfigurationSynchronizer implements ApplicationListener<Conte
   @ContainerTransactional(atomic = true)
   public ConfigurationSyncResult synchronizeConfiguration() {
     return syncConfiguration();
+  }
+
+  /**
+   * Copies the files to import in a session of its own: none is open on the
+   * thread that starts a node, and a file stored in the database is read by a
+   * query.
+   */
+  @ContainerTransactional
+  ImportPlan prepareImport(ConfigurationSyncResult sync) {
+    return planImport(sync);
+  }
+
+  /**
+   * Deletes the copies that nothing references, in a session of its own: the
+   * files that share a content are counted by a query.
+   */
+  @ContainerTransactional
+  void deleteFiles(Collection<Long> fileIds) {
+    fileIds.forEach(themeFileStorage::deleteFile);
   }
 
   @ContainerTransactional(atomic = true)
@@ -298,6 +334,7 @@ public class ThemeConfigurationSynchronizer implements ApplicationListener<Conte
       state.setVersion(state.getVersion() + 1);
       themeStorage.saveState(state);
     }
+    plan.setWritten(true);
     return unused;
   }
 
