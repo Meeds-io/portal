@@ -32,8 +32,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -46,7 +48,9 @@ import org.apache.commons.lang3.StringUtils;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
+import org.mockito.MockedStatic;
 import org.mockito.junit.MockitoJUnitRunner;
 
 import org.exoplatform.commons.api.settings.SettingService;
@@ -55,9 +59,13 @@ import org.exoplatform.commons.api.settings.data.Context;
 import org.exoplatform.commons.api.settings.data.Scope;
 import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.container.PortalContainer;
+import org.exoplatform.services.cache.CacheService;
+import org.exoplatform.services.cache.concurrent.ConcurrentFIFOExoCache;
 import org.exoplatform.services.security.Identity;
+import org.exoplatform.settings.cache.CacheSettingServiceImpl;
 import org.exoplatform.settings.jpa.JPASettingServiceImpl;
 
+import io.meeds.common.TransactionCallbacks;
 import io.meeds.portal.permlink.model.PermanentLinkObject;
 import io.meeds.portal.permlink.plugin.PermanentLinkPlugin;
 
@@ -140,6 +148,65 @@ public class PermanentLinkServiceTest {
     permanentLinkService.start();
 
     assertEquals("otherNodeSalt", permanentLinkService.getSalt());
+  }
+
+  @Test
+  @SuppressWarnings({ "rawtypes", "unchecked" })
+  public void testInitAdoptsStoredSaltWhenRefusedInsertReturnsNormally() {
+    mockSettingStore();
+    // The refused insert is rolled back without an exception
+    lenient().doNothing()
+             .when(settingService)
+             .set(any(Context.class), eq(PERMANENT_LINK_SCOPE), anyString(), any(SettingValue.class));
+    // The database holds nothing when read right before the write, then the
+    // other node's salt
+    lenient().when(jpaSettingService.get(PERMANEN_LINK_CONTEXT, PERMANENT_LINK_SCOPE, PERMANENT_LINK_SALT_NAME))
+             .thenReturn(null, (SettingValue) SettingValue.create("otherNodeSalt"));
+
+    permanentLinkService.start();
+
+    assertEquals("otherNodeSalt", permanentLinkService.getSalt());
+  }
+
+  @Test
+  @SuppressWarnings({ "rawtypes", "unchecked" })
+  public void testInitKeepsWrittenSaltWhenReadBackFailsAfterNormalReturn() {
+    // The database holds nothing right before the write, then can't be read
+    when(jpaSettingService.get(PERMANEN_LINK_CONTEXT, PERMANENT_LINK_SCOPE, PERMANENT_LINK_SALT_NAME))
+        .thenReturn(null)
+        .thenThrow(new IllegalStateException("Store failure"));
+
+    permanentLinkService.start();
+
+    ArgumentCaptor<SettingValue> writtenSalt = ArgumentCaptor.forClass(SettingValue.class);
+    verify(settingService).set(eq(PERMANEN_LINK_CONTEXT),
+                               eq(PERMANENT_LINK_SCOPE),
+                               eq(PERMANENT_LINK_SALT_NAME),
+                               writtenSalt.capture());
+    assertEquals(writtenSalt.getValue().getValue(), permanentLinkService.getSalt());
+  }
+
+  @Test
+  @SuppressWarnings({ "rawtypes", "unchecked" })
+  public void testInitLeavesNoRefusedSaltInSettingsCache() {
+    CacheService cacheService = mock(CacheService.class);
+    doReturn(new ConcurrentFIFOExoCache<>()).when(cacheService).getCacheInstance(anyString());
+    CacheSettingServiceImpl cachedSettingService = new CacheSettingServiceImpl(jpaSettingService, cacheService);
+    // The mocked database service ignores the write. It holds nothing at the
+    // cached read and right before the write, then the other node's salt
+    when(jpaSettingService.get(PERMANEN_LINK_CONTEXT, PERMANENT_LINK_SCOPE, PERMANENT_LINK_SALT_NAME))
+        .thenReturn(null, null, (SettingValue) SettingValue.create("otherNodeSalt"));
+    PermanentLinkServiceImpl service = new PermanentLinkServiceImpl(container, cachedSettingService, jpaSettingService);
+
+    // No JPA transaction in this test
+    try (MockedStatic<TransactionCallbacks> transactionCallbacks = mockStatic(TransactionCallbacks.class)) {
+      service.start();
+    }
+
+    assertEquals("otherNodeSalt", service.getSalt());
+    SettingValue<?> cachedSalt = cachedSettingService.get(PERMANEN_LINK_CONTEXT, PERMANENT_LINK_SCOPE, PERMANENT_LINK_SALT_NAME);
+    assertNotNull(cachedSalt);
+    assertEquals("otherNodeSalt", cachedSalt.getValue());
   }
 
   @Test

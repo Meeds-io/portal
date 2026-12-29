@@ -196,18 +196,22 @@ public class PermanentLinkServiceImpl implements PermanentLinkService, Startable
       LOG.debug("Permanent Link salt set in parallel by another node, adopting it");
       return;
     }
+    RuntimeException storeError = null;
     try {
       settingService.set(PERMANEN_LINK_CONTEXT,
                          PERMANENT_LINK_SCOPE,
                          PERMANENT_LINK_SALT_NAME,
                          SettingValue.create(salt));
     } catch (RuntimeException e) {
-      // The insert was refused, probably because another node stored its salt
-      // at the same time: read the stored salt from the database, bypassing the
-      // settings cache, which may still hold the null answered by the first read
-      // until the other node's invalidation arrives, and adopt it
-      adoptStoredSalt(e);
+      storeError = e;
     }
+    // A refused insert, probably because another node stored its salt at the
+    // same time, throws or returns normally: a transaction marked rollback-only
+    // is rolled back without an exception. In both cases, read the stored salt
+    // from the database, bypassing the settings cache, which may still hold the
+    // null answered by the first read until the other node's invalidation
+    // arrives, and adopt it
+    adoptStoredSalt(storeError);
   }
 
   private String readCommittedSalt() {
@@ -223,20 +227,24 @@ public class PermanentLinkServiceImpl implements PermanentLinkService, Startable
   }
 
   private void adoptStoredSalt(RuntimeException storeError) {
+    RuntimeException failure = storeError;
     try {
       SettingValue<?> storedSaltValue = jpaSettingService.get(PERMANEN_LINK_CONTEXT,
                                                               PERMANENT_LINK_SCOPE,
                                                               PERMANENT_LINK_SALT_NAME);
       if (storedSaltValue != null && storedSaltValue.getValue() != null) {
         salt = storedSaltValue.getValue().toString();
-        LOG.debug("Permanent Link salt set in parallel by another node, adopting it");
         return;
       }
     } catch (RuntimeException readError) {
-      storeError.addSuppressed(readError);
+      if (failure == null) {
+        failure = readError;
+      } else {
+        failure.addSuppressed(readError);
+      }
     }
-    LOG.warn("Permanent Link salt couldn't be stored nor read back, the local one is kept in memory until next start",
-             storeError);
+    LOG.warn("Permanent Link salt couldn't be stored or read back, the local one is kept in memory until next start",
+             failure);
   }
 
   private PermanentLinkPlugin getPlugin(String objectType) {
