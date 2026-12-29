@@ -20,6 +20,7 @@ package org.exoplatform.web;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -29,10 +30,12 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -1093,7 +1096,7 @@ public class UserSessionGuardRevocationTest {
    */
   @Test
   public void testEndSignInEndsTheSessionAndTheSignIn() throws Exception {
-    UserSessionGuard.endSignIn(request, conversationRegistry);
+    UserSessionGuard.endSignIn(request, response, conversationRegistry);
 
     verify(conversationRegistry).unregister(any(StateKey.class), eq(false));
     verify(session).invalidate();
@@ -1101,8 +1104,151 @@ public class UserSessionGuardRevocationTest {
     verifyNoInteractions(response);
 
     when(request.getSession(false)).thenReturn(null);
-    UserSessionGuard.endSignIn(request, conversationRegistry);
+    UserSessionGuard.endSignIn(request, response, conversationRegistry);
     verify(request, org.mockito.Mockito.times(2)).logout();
+  }
+
+  /**
+   * The sign-in ends through the container's logout, which invalidates the
+   * session of every webapp: each holds its own, signed in, and would answer
+   * the next request of its webapp as the revoked user
+   */
+  @Test
+  public void testEndSignInLogsOutTheSessionsOfEveryWebapp() throws Exception {
+    // The container's logout ended the request's own session already
+    doThrow(new IllegalStateException("Session already invalidated")).when(session).invalidate();
+
+    UserSessionGuard.endSignIn(request, response, conversationRegistry);
+
+    verify(servletContainer).logout(request, response);
+    verify(conversationRegistry).unregister(any(StateKey.class), eq(false));
+    verify(request).logout();
+    verifyNoInteractions(response);
+  }
+
+  /**
+   * A request the container did not sign in has no sign-in to log out, which
+   * the container's logout refuses; its session still ends
+   */
+  @Test
+  public void testEndSignInWithNoRemoteUserEndsOnlyTheSession() {
+    when(request.getRemoteUser()).thenReturn(null);
+
+    UserSessionGuard.endSignIn(request, response, conversationRegistry);
+
+    verify(servletContainer, never()).logout(any(), any());
+    verify(session).invalidate();
+  }
+
+  /**
+   * A failure of the container's logout does not keep the session of the
+   * request from ending: pins the catch of the failure, the container logout
+   * being no part of the old behaviour
+   */
+  @Test
+  public void testEndSignInEndsTheSessionWhenTheContainerLogoutFails() throws Exception {
+    doThrow(new IllegalArgumentException("Class loader switch failed")).when(servletContainer).logout(request, response);
+
+    UserSessionGuard.endSignIn(request, response, conversationRegistry);
+
+    verify(conversationRegistry).unregister(any(StateKey.class), eq(false));
+    verify(session).invalidate();
+    verify(request).logout();
+  }
+
+  /**
+   * An error of the container's logout, such as a class that a webapp's
+   * class loader cannot load, still ends the session and the sign-in of the
+   * request, before it reaches the caller
+   */
+  @Test
+  public void testEndSignInEndsTheSessionWhenTheContainerLogoutFailsWithAnError() throws Exception {
+    doThrow(new NoClassDefFoundError("webapp class")).when(servletContainer).logout(request, response);
+
+    assertThrows(NoClassDefFoundError.class, () -> UserSessionGuard.endSignIn(request, response, conversationRegistry));
+
+    verify(session).invalidate();
+    verify(request).logout();
+  }
+
+  /**
+   * The container's logout logs the request out: logging it out again would
+   * make the container open a new session and a new single sign-on, so the
+   * sessions of the other webapps end and the request is logged out once
+   */
+  @Test
+  public void testEndSignInDoesNotLogTheRequestOutTwice() throws Exception {
+    HttpSession otherWebApp = mock(HttpSession.class);
+    doAnswer(invocation -> {
+      // What the container does: ends the session of every webapp, then
+      // logs the request out
+      otherWebApp.invalidate();
+      session.invalidate();
+      when(request.getRemoteUser()).thenReturn(null);
+      return null;
+    }).when(servletContainer).logout(request, response);
+
+    UserSessionGuard.endSignIn(request, response, conversationRegistry);
+
+    verify(otherWebApp).invalidate();
+    verify(request, never()).logout();
+  }
+
+  /**
+   * The method with no response hands none to the container's logout
+   */
+  @Test
+  public void testEndSignInWithNoResponseLogsOutWithNone() {
+    UserSessionGuard.endSignIn(request, conversationRegistry);
+
+    verify(servletContainer).logout(request, null);
+    verify(session).invalidate();
+  }
+
+  /**
+   * A request refused at the same time ended the sessions of every webapp:
+   * the request's own session, ended meanwhile, is a sign-in ended, so
+   * refused, and no error reaches the filter
+   */
+  @Test
+  public void testASessionEndedMeanwhileIsRefused() throws Exception {
+    revoke(null);
+    when(request.getMethod()).thenReturn("POST");
+    when(session.getAttribute(SignInTimeUtils.SIGN_IN_TIME_ATTRIBUTE)).thenThrow(new IllegalStateException("Session invalidated"));
+
+    assertTrue(check(new ConversationState(new Identity("john"))));
+
+    verify(response).sendError(HttpServletResponse.SC_UNAUTHORIZED);
+  }
+
+  /**
+   * The decision itself keeps its meaning: it reports the error, and does not
+   * answer that a revocation is held
+   */
+  @Test(expected = IllegalStateException.class)
+  public void testASessionEndedMeanwhileIsNotARevocationHeld() {
+    revoke(null);
+    when(session.getAttribute(SignInTimeUtils.SIGN_IN_TIME_ATTRIBUTE)).thenThrow(new IllegalStateException("Session invalidated"));
+
+    UserSessionGuard.isSignInRevoked(request, "john", cacheService);
+  }
+
+  /**
+   * A revoked session met by a request ends through the container logout,
+   * given the response of the request, and the request is refused
+   */
+  @Test
+  public void testARevokedSessionEndsInEveryWebappAndTheRequestIsRefused() throws Exception {
+    revoke(null);
+    onWebApp(session, CHANGED_AT - 1);
+    when(request.getMethod()).thenReturn("POST");
+
+    assertTrue(check(new ConversationState(new Identity("john"))));
+
+    verify(servletContainer).logout(request, response);
+    verify(session).invalidate();
+    verify(request).logout();
+    verify(response).sendError(HttpServletResponse.SC_UNAUTHORIZED);
   }
 
   /**
@@ -1151,7 +1297,7 @@ public class UserSessionGuardRevocationTest {
 
     assertTrue(check(new ConversationState(new Identity("john"))));
 
-    assertEnded();
+    assertEnded(false);
   }
 
   /**
@@ -1265,9 +1411,18 @@ public class UserSessionGuardRevocationTest {
   }
 
   private void assertEnded() throws Exception {
+    assertEnded(true);
+  }
+
+  /**
+   * @param loggedOut whether the request was logged out: only a request the
+   *          container signed in is, one with no remote user having no
+   *          sign-in to end
+   */
+  private void assertEnded(boolean loggedOut) throws Exception {
     verify(conversationRegistry).unregister(any(StateKey.class), eq(false));
     verify(session).invalidate();
-    verify(request).logout();
+    verify(request, loggedOut ? times(1) : never()).logout();
     ArgumentCaptor<Cookie> cookie = ArgumentCaptor.forClass(Cookie.class);
     verify(response).addCookie(cookie.capture());
     assertEquals(0, cookie.getValue().getMaxAge());
