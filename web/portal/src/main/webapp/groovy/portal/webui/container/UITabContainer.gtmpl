@@ -47,9 +47,11 @@
 <div id="$id" class="<%=uiComponentClass%>">
   <div class="VuetifyApp">
     <div id="tab$id">
-      <% if(header != null){ %>
+      <%
+        // displayed as text, not compiled
+        if(header != null){ %>
       <header>
-        <div class="header">$header</div>
+        <div class="header" v-pre><%=HTMLEntityEncoder.getInstance().encode(header)%></div>
       </header>
       <%}%>
       <v-tabs v-model="tab"
@@ -70,9 +72,10 @@
             String selectTab = uicomponent.event("SelectTab", tabId);
             String tabState = uicomponent.getTabState(uiChild, uicomponent);
             title = HTMLEntityEncoder.getInstance().encode(title);
+            // displayed as text, not compiled
         %>
         <v-tab class="v-tab $tabClass">
-          <a class="tabsTitle"><%=title%></a>
+          <a class="tabsTitle" v-pre><%=title%></a>
         </v-tab>
          <%
               counter++;
@@ -101,8 +104,9 @@
       for(uiChild in uicomponent.getChildren()) {
         String active = "";
         if(uiChild.isRendered()) active = "in active";
+        // the content is not compiled by the tab's Vue
     %> <v-tab-item eager class="v-window-item $tabItemClass"
-        $tabItemStyle> <% uicomponent.renderUIComponent(uiChild);%>
+        $tabItemStyle> <div v-pre> <% uicomponent.renderUIComponent(uiChild);%> </div>
       </v-tab-item> <%
         tabItemClass = "";
         tabItemStyle = "style='display: none;'";
