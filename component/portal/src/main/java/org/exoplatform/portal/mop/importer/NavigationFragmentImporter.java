@@ -322,7 +322,12 @@ public class NavigationFragmentImporter {
 
     @SuppressWarnings({ "unchecked", "rawtypes" })
     private void update(PageNodeContainer srcParent, NodeContext dstParent, PageNode src, NodeContext<?> target, Map<NodeContext<?>, Map<Locale, org.exoplatform.portal.mop.State>> labelMap) {
-        target.setState(src.getState());
+        // a descriptor carries no icon color: the one an admin set on the page is kept
+        NodeState srcState = src.getState();
+        String storedIconColor = target.getState() == null ? null : target.getState().getIconColor();
+        target.setState(srcState.getIconColor() == null && storedIconColor != null ?
+                                                                                   srcState.builder().iconColor(storedIconColor).build() :
+                                                                                   srcState);
 
         int srcIndex = srcParent.getNodes().indexOf(src);
         if (srcIndex <= 0) {
@@ -361,10 +366,18 @@ public class NavigationFragmentImporter {
             }
         }
 
-        if (description != null) {
-            labelMap.put(target, description);
-        } else {
-            labelMap.put(target, Collections.<Locale, org.exoplatform.portal.mop.State> emptyMap());
+        // a descriptor carries no page description: the ones stored are kept beside the descriptor's names
+        Map<Locale, org.exoplatform.portal.mop.State> translations = description == null ? new HashMap<>() : description;
+        Map<Locale, org.exoplatform.portal.mop.State> stored = target.getId() == null ? null : descriptionStorage.getDescriptions(target.getId());
+        if (stored != null) {
+            stored.forEach((locale, state) -> {
+                if (state != null && state.getDescription() != null) {
+                    org.exoplatform.portal.mop.State named = translations.get(locale);
+                    translations.put(locale,
+                                     new org.exoplatform.portal.mop.State(named == null ? null : named.getName(), state.getDescription()));
+                }
+            });
         }
+        labelMap.put(target, translations);
     }
 }
