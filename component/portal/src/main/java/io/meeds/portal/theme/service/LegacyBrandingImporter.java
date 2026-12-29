@@ -230,8 +230,9 @@ public class LegacyBrandingImporter {
     return valueValidator;
   }
 
+  /** Fails when the setting can't be read: answered as absent, it would be left out of an import that runs once. */
   private String settingValue(Context context, Scope scope, String key) {
-    SettingValue<?> value = settingService.get(context, scope, key);
+    SettingValue<?> value = settingService.getOrThrow(context, scope, key);
     return value == null || value.getValue() == null || StringUtils.isBlank(value.getValue().toString()) ? null :
                                                                                                           value.getValue().toString();
   }
