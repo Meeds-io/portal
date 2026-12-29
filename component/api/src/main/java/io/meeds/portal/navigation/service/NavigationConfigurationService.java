@@ -18,14 +18,18 @@
  */
 package io.meeds.portal.navigation.service;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.stream.Stream;
 
 import org.exoplatform.commons.addons.AddOnService;
 
+import io.meeds.portal.navigation.constant.SidebarItemType;
 import io.meeds.portal.navigation.constant.SidebarMode;
 import io.meeds.portal.navigation.model.NavigationConfiguration;
 import io.meeds.portal.navigation.model.SidebarConfiguration;
+import io.meeds.portal.navigation.model.SidebarItem;
 import io.meeds.portal.navigation.model.TopbarApplication;
 import io.meeds.portal.navigation.model.TopbarConfiguration;
 
@@ -61,6 +65,24 @@ public interface NavigationConfigurationService {
    *         settings
    */
   SidebarConfiguration getSidebarConfiguration(String username, Locale locale);
+
+  /**
+   * Retrieves the Sidebar items that a user sees, the ones of
+   * {@link #getSidebarConfiguration(String, Locale)} in the same order. This
+   * default implementation resolves them all first. An implementation that
+   * resolves each item only when the stream reaches it spares the next ones to a
+   * caller that stops at a first match.
+   *
+   * @param username User name
+   * @param locale {@link Locale} to compute Menu item names
+   * @param types {@link SidebarItemType} of the items to retrieve, all of them
+   *          when none is given
+   * @return {@link Stream} of resolved {@link SidebarItem}
+   */
+  default Stream<SidebarItem> getSidebarItems(String username, Locale locale, SidebarItemType... types) {
+    Stream<SidebarItem> items = getSidebarConfiguration(username, locale).getItems().stream();
+    return types.length == 0 ? items : items.filter(item -> Arrays.asList(types).contains(item.getType()));
+  }
 
   /**
    * Retrieves the preferred mode of sidebar by a user

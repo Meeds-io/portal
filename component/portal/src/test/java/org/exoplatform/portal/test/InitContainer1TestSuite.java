@@ -44,6 +44,7 @@ import org.exoplatform.portal.config.TestSiteDataImportConserve;
 import org.exoplatform.portal.config.TestSiteDataImportMerge;
 import org.exoplatform.portal.config.TestSiteDataImportOverwrite;
 import org.exoplatform.portal.config.UserACLTest;
+import org.exoplatform.portal.config.UserPortalConfigServiceSidebarTest;
 import org.exoplatform.portal.mop.dao.ContainerDAOTest;
 import org.exoplatform.portal.mop.dao.DescriptionDAOTest;
 import org.exoplatform.portal.mop.dao.NavigationDAOTest;
@@ -93,6 +94,7 @@ import org.exoplatform.portal.mop.storage.cache.model.TestCacheSelectors;
     BrandingApplicationStylingTest.class,
     DefaultGroupVisibilityPluginTest.class,
     UserACLTest.class,
+    UserPortalConfigServiceSidebarTest.class,
     DynamicPortalLayoutMatcherPluginTest.class,
     DynamicPortalLayoutMatcherTest.class,
     DynamicPortalLayoutServiceTest.class,
