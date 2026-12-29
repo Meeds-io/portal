@@ -329,8 +329,10 @@ public class ThemeConfigurationSynchronizerTest {
     ThemeReadiness.reset();
     ThemeConfigurationSynchronizer failingImport = spy(synchronizer);
     doReturn(new ConfigurationSyncResult()).when(failingImport).synchronizeConfiguration();
+    doReturn(new LegacyBranding()).when(legacyImporter).read();
     doThrow(new IllegalStateException("database down")).when(failingImport).importInTransaction(any());
     failingImport.synchronize();
+    verify(failingImport).importInTransaction(any());
     assertTrue(ThemeReadiness.isReady());
   }
 
