@@ -19,6 +19,7 @@
 package org.exoplatform.account.setup.web;
 
 import org.exoplatform.account.setup.constant.SetupState;
+import org.exoplatform.account.setup.exception.AccountSetupFailedException;
 import org.exoplatform.commons.api.settings.SettingService;
 import org.exoplatform.commons.api.settings.SettingValue;
 import org.exoplatform.commons.api.settings.data.Context;
@@ -59,16 +60,28 @@ public class AccountSetupService {
 
   private OrganizationService organizationService;
 
-  private Boolean             skipSetup                       = null;
+  private volatile Boolean    skipSetup                       = null;
 
   public AccountSetupService(SettingService settingService, OrganizationService organizationService) {
     this.settingService = settingService;
     this.organizationService = organizationService;
   }
 
+  /**
+   * Records that the setup is done, for every node of the cluster. This node
+   * remembers it only once the store holds it.
+   *
+   * @param skipSetup true to record the setup as done, false to forget this
+   *          node's remembered answer
+   * @throws AccountSetupFailedException when the done state could not be
+   *           stored: the platform is then still not set up
+   */
   public void setSkipSetup(boolean skipSetup) {
-    this.skipSetup = skipSetup;
-    settingService.set(Context.GLOBAL, Scope.GLOBAL, ACCOUNT_SETUP_NODE, SettingValue.create("true"));
+    if (skipSetup) {
+      recordSetupDone();
+    } else {
+      this.skipSetup = false;
+    }
   }
 
   public boolean mustSkipAccountSetup() {
@@ -100,28 +113,42 @@ public class AccountSetupService {
 
   /**
    * Creates the first administrator only when the stored state says that the
-   * setup is not done, checked under a lock on this node. Before the setup is
-   * done, a concurrent submission on this node waits on its request thread
-   * until the first one has finished. Once the setup is done, the action's
-   * own check refuses the request before this method, and the stored-state
-   * check below refuses one that a cached read let through.
+   * setup is not done. The setup is recorded as done in the store before any
+   * account is touched, and that record is the guard: the store keeps it for
+   * every node of the cluster, and a submission whose record is refused, as the
+   * setup is already recorded, is refused with nothing changed. The store
+   * refuses it with the unique key of the settings, which protects the record
+   * once the global scope has a row in the database
+   * ({@link SettingService#setIfAbsent}). A submission that finds the setup
+   * done, or its state unknown, is refused the same way, and one whose done
+   * state could not be stored fails before any account is touched. Once the done state is stored, a failure of a step is
+   * reported, and the setup is not offered again: an administrator completes
+   * the accounts.
    *
-   * @return true when the setup ran (each step's failure is logged), false when
-   *         the request was refused and nothing has been changed
+   * @return true when the setup ran, false when the request was refused and
+   *         nothing has been changed
+   * @throws AccountSetupFailedException when the done state could not be
+   *           stored (nothing has been changed), or when a step failed once it
+   *           was stored
    */
-  public synchronized boolean createAccount(String userNameAccount,
-                                            String firstNameAccount,
-                                            String lastNameAccount,
-                                            String emailAccount,
-                                            String userPasswordAccount,
-                                            String adminPassword) {
+  public boolean createAccount(String userNameAccount,
+                               String firstNameAccount,
+                               String lastNameAccount,
+                               String emailAccount,
+                               String userPasswordAccount,
+                               String adminPassword) {
     if (!isAccountSetupAllowed()) {
       LOG.warn("Account setup refused: the platform is already set up or its state is unknown");
+      return false;
+    }
+    if (!recordSetupDone()) {
+      LOG.warn("Account setup refused: another setup is already recorded");
       return false;
     }
     MembershipTypeHandler membershipTypeHandler = organizationService.getMembershipTypeHandler();
     UserHandler userHandler = organizationService.getUserHandler();
 
+    boolean failed = false;
     RequestLifeCycle.begin((ComponentRequestLifecycle) organizationService);
     try {
       // Set password for admin user
@@ -131,6 +158,7 @@ public class AccountSetupService {
         organizationService.getUserHandler().saveUser(adminUser, false);
       } catch (Exception e) {
         LOG.error("Can not set password to the created user", e);
+        failed = true;
       }
 
       // Create user account
@@ -144,6 +172,7 @@ public class AccountSetupService {
         userHandler.createUser(user, true);
       } catch (Exception e) {
         LOG.error("Can not create User", e);
+        failed = true;
       }
 
       MembershipType membershipType;
@@ -154,6 +183,7 @@ public class AccountSetupService {
         organizationService.getMembershipHandler().linkMembership(user, group, membershipType, true);
       } catch (Exception e) {
         LOG.error("Can not assign *:/platform/users membership to the created user", e);
+        failed = true;
       }
 
       // Assign the membership "*:/platform/administrators" to the created user
@@ -165,6 +195,7 @@ public class AccountSetupService {
         }
       } catch (Exception e) {
         LOG.error("Can not assign *:/platform/administrators membership to the created user", e);
+        failed = true;
       }
 
       // Assign the membership "*:/platform/web-contributors" to the created
@@ -177,13 +208,40 @@ public class AccountSetupService {
         }
       } catch (Exception e) {
         LOG.error("Can not assign *:/platform/web-contributors membership to the created user", e);
+        failed = true;
       }
 
-      setSkipSetup(true);
+      if (failed) {
+        LOG.error("The account setup failed after it was recorded as done: the platform is not offered a new setup,"
+            + " an administrator has to complete its accounts");
+        throw new AccountSetupFailedException("The account setup failed after it was recorded as done");
+      }
       return true;
     } finally {
       RequestLifeCycle.end();
     }
+  }
+
+  /**
+   * Records that the setup is done in the store, which keeps it for every node
+   * of the cluster. This node remembers it only once the store holds it,
+   * whether this call or another one stored it.
+   *
+   * @return true when this call stored the done state, false when the store
+   *         held it already
+   * @throws AccountSetupFailedException when the store could not be written,
+   *           and holds no done state
+   */
+  private boolean recordSetupDone() {
+    boolean stored;
+    try {
+      stored = settingService.setIfAbsent(Context.GLOBAL, Scope.GLOBAL, ACCOUNT_SETUP_NODE, SettingValue.create("true"));
+    } catch (Exception e) {
+      LOG.error("The account setup state could not be recorded: the platform is still not set up", e);
+      throw new AccountSetupFailedException("The account setup state could not be recorded", e);
+    }
+    skipSetup = true;
+    return stored;
   }
 
   /**
