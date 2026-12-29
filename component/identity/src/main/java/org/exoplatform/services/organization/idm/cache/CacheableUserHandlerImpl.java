@@ -49,10 +49,10 @@ import org.exoplatform.services.organization.idm.UserDAOImpl;
 
 /**
  * The user handler that answers reads from the user caches. portal.User keeps a
- * user under its stored name. When every store that can hold users folds names,
- * portal.UserName keeps, under the name lower-cased, what the lookup of a name
- * that is not a stored login answered: the stored name it found, or that no user
- * has it. Those answers last until the account is written, removed or created,
+ * user under its stored name. When every store a cached read by name reaches
+ * folds names, portal.UserName keeps, under the name lower-cased, what the lookup
+ * of a name that is not a stored login answered: the stored name it found, or
+ * that no user has it. Those answers last until the account is written, removed or created,
  * or the entry expires. That no user has a name is kept only when an account
  * could be stored under it, and only when the thread's IDM transaction had not
  * started before the read.
