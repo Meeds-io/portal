@@ -73,7 +73,6 @@ import org.exoplatform.services.security.Identity;
 
 import io.meeds.common.ContainerTransactional;
 import io.meeds.portal.navigation.constant.SidebarItemType;
-import io.meeds.portal.navigation.model.SidebarConfiguration;
 import io.meeds.portal.navigation.model.SidebarItem;
 import io.meeds.portal.navigation.service.NavigationConfigurationService;
 
@@ -414,22 +413,20 @@ public class UserPortalConfigService implements Startable {
       return userHomePage;
     } else {
       if (getNavigationConfigurationService() != null && StringUtils.isNotBlank(username)) {
-        SidebarConfiguration sidebarConfiguration = getNavigationConfigurationService().getSidebarConfiguration(username,
-                                                                                                                Locale.ENGLISH);
-          String userDefaultPath = sidebarConfiguration.getItems()
-                                                       .stream()
-                                                       .flatMap(item -> {
-                                                         if (CollectionUtils.isNotEmpty(item.getItems())) {
-                                                           return Stream.concat(Stream.of(item), item.getItems().stream());
-                                                         } else {
-                                                           return Stream.of(item);
-                                                         }
-                                                       })
-                                                       .filter(SidebarItem::isDefaultPath)
-                                                       .map(SidebarItem::getUrl)
-                                                       .filter(StringUtils::isNotBlank)
-                                                       .findFirst()
-                                                       .orElse(null);
+        String userDefaultPath = getNavigationConfigurationService().getSidebarItems(username, Locale.ENGLISH)
+                                                                    .flatMap(item -> {
+                                                                      if (CollectionUtils.isNotEmpty(item.getItems())) {
+                                                                        return Stream.concat(Stream.of(item),
+                                                                                             item.getItems().stream());
+                                                                      } else {
+                                                                        return Stream.of(item);
+                                                                      }
+                                                                    })
+                                                                    .filter(SidebarItem::isDefaultPath)
+                                                                    .map(SidebarItem::getUrl)
+                                                                    .filter(StringUtils::isNotBlank)
+                                                                    .findFirst()
+                                                                    .orElse(null);
         if (StringUtils.isNotBlank(userDefaultPath)) {
           return userDefaultPath;
         }
@@ -529,15 +526,13 @@ public class UserPortalConfigService implements Startable {
                                .findFirst()
                                .orElse(null);
       } else {
-        SidebarConfiguration sidebarConfiguration = getNavigationConfigurationService().getSidebarConfiguration(username,
-                                                                                                                Locale.ENGLISH);
-        SiteKey defaultSiteKey = sidebarConfiguration.getItems()
-                                                     .stream()
-                                                     .filter(s -> SidebarItemType.SITE == s.getType())
-                                                     .filter(SidebarItem::isDefaultPath)
-                                                     .map(this::getSiteKey)
-                                                     .findFirst()
-                                                     .orElseGet(() -> SiteKey.portal(getMetaPortal()));
+        SiteKey defaultSiteKey = getNavigationConfigurationService().getSidebarItems(username,
+                                                                                     Locale.ENGLISH,
+                                                                                     SidebarItemType.SITE)
+                                                                    .filter(SidebarItem::isDefaultPath)
+                                                                    .map(this::getSiteKey)
+                                                                    .findFirst()
+                                                                    .orElseGet(() -> SiteKey.portal(getMetaPortal()));
         return layoutService.getPortalConfig(defaultSiteKey);
       }
     }
