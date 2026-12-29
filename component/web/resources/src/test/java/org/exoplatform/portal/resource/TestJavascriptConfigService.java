@@ -395,6 +395,49 @@ public class TestJavascriptConfigService extends AbstractWebResourceTest {
         }
     }
 
+    public void testAMinifiedScriptKeepsTheGlobalNames() throws Exception {
+        try {
+            mockResources.put("/js/script1.js",
+                              "function openHelp(address) { return window.open(address + a + b, name, screen.height); }"
+                                  + "\nvar status = openHelp(location.href);");
+            jsService.scheduleReload().get(30, TimeUnit.SECONDS);
+
+            String minified = content("script1");
+            // The parameter is renamed, and takes the name of no global, known or not by the compiler
+            assertFalse(minified, minified.contains("address"));
+            assertTrue(minified, minified.startsWith("function openHelp(c){return window.open(c+a+b,name,screen.height)}"));
+            assertTrue(minified, minified.contains("var status=openHelp(location.href);"));
+        } finally {
+            restoreAndReload();
+        }
+    }
+
+    public void testAScriptDeclaringABrowserNameAgainIsServedAsIs() throws Exception {
+        try {
+            // Compiled, it would become "var history", which the browser ignores
+            mockResources.put("/js/script1.js", "const history = [1];");
+            jsService.scheduleReload().get(30, TimeUnit.SECONDS);
+
+            String served = content("script1");
+            assertTrue(served, served.contains("const history = [1];"));
+        } finally {
+            restoreAndReload();
+        }
+    }
+
+    public void testAVariableNamedAsABrowserTypeIsNotTakenForIt() throws Exception {
+        try {
+            mockResources.put("/js/script1.js", "function read(value) { var Boolean = value.b; Boolean(value); return Boolean(value, 1); }");
+            jsService.scheduleReload().get(30, TimeUnit.SECONDS);
+
+            // The first call is the variable's too: it isn't replaced by a conversion of the value
+            String minified = content("script1");
+            assertTrue(minified, minified.startsWith("function read(a){var b=a.b;b(a);return b(a,1)}"));
+        } finally {
+            restoreAndReload();
+        }
+    }
+
     public void testAModuleTheCompilerRejectsIsServedAsIs() throws Exception {
         JSONObject config = jsService.getJSConfig();
         try {
