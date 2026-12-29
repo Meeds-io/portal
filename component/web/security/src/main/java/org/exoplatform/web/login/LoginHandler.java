@@ -35,7 +35,9 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.apache.commons.collections.CollectionUtils;
 import org.apache.commons.collections.MapUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.gatein.common.text.EntityEncoder;
+import org.gatein.portal.idm.impl.credential.HashRefusedException;
 import org.gatein.wci.ServletContainerFactory;
 import org.gatein.wci.authentication.AuthenticationEventType;
 import org.gatein.wci.security.Credentials;
@@ -55,6 +57,7 @@ import org.exoplatform.services.organization.Query;
 import org.exoplatform.services.organization.User;
 import org.exoplatform.services.organization.UserHandler;
 import org.exoplatform.services.resources.LocaleConfigService;
+import org.exoplatform.services.security.Authenticator;
 import org.exoplatform.web.ControllerContext;
 import org.exoplatform.web.WebAppController;
 import org.exoplatform.web.application.JspBasedWebHandler;
@@ -230,6 +233,8 @@ public class LoginHandler extends JspBasedWebHandler {
         // its case differs
         String storedUsername = realUsername == null ? username : realUsername;
         Credentials credentials = new Credentials(username, password);
+        // What an earlier password check left on this thread is not of this one
+        takeAuthenticationFailure();
         // This will login or send an AuthenticationException
         try {
           long signInTime = System.currentTimeMillis();
@@ -242,7 +247,10 @@ public class LoginHandler extends JspBasedWebHandler {
           addRememberMeCookie(request, response, storedUsername, signInTime);
         } catch (Exception e) {
           LOG.debug("User {} authentication failed.", username, e);
-          status = LoginStatus.FAILED;
+          // The container gives no cause: the authenticator keeps it
+          status = ExceptionUtils.indexOfType(takeAuthenticationFailure(), HashRefusedException.class) < 0 ?
+                   LoginStatus.FAILED :
+                   LoginStatus.TOO_MANY_SIGN_INS;
           String referer = request.getHeader("Referer");
           if (referer != null && !referer.contains("/portal/login?")) {
             // If the request comes from a different page, we redirect to the login page
@@ -345,6 +353,17 @@ public class LoginHandler extends JspBasedWebHandler {
       }
     }
     return null;
+  }
+
+  /**
+   * Gives the failure of the last password check made on the current thread, and
+   * forgets it
+   *
+   * @return the failure, null when that check raised none
+   */
+  private Exception takeAuthenticationFailure() {
+    Authenticator authenticator = container.getComponentInstanceOfType(Authenticator.class);
+    return authenticator == null ? null : authenticator.getLastExceptionOnValidateUser();
   }
 
   private void addRememberMeCookie(HttpServletRequest request,

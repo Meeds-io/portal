@@ -25,6 +25,7 @@ public enum LoginStatus {
   FAILED("SigninFail"),
   DISABLED_USER("DisabledUserSignin"),
   MANY_USERS_WITH_SAME_EMAIL("ManyUsersWithSameEmail"),
+  TOO_MANY_SIGN_INS("TooManySignIns"),
 
   USER_ACCOUNT_NOT_FOUND("UserAccountNotFound");
 

@@ -128,6 +128,12 @@ public interface UserAccountService {
   String USER_PASSWORD_NOT_VERIFIABLE       = "USER:PASSWORD_NOT_VERIFIABLE";
 
   /**
+   * Code answered as 500 when the new password of an internal-store account is
+   * changed but its check gets no turn to hash; nothing else is written
+   */
+  String USER_PASSWORD_NOT_CHECKED          = "USER:PASSWORD_NOT_CHECKED";
+
+  /**
    * Code answered as 400 when an administrator deactivates their own account
    */
   String SELF_DISABLE                       = "SelfDisable";
