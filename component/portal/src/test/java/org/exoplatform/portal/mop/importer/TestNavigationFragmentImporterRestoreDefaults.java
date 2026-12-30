@@ -27,6 +27,8 @@ import org.exoplatform.component.test.ConfigurationUnit;
 import org.exoplatform.component.test.ConfiguredBy;
 import org.exoplatform.component.test.ContainerScope;
 import org.exoplatform.container.PortalContainer;
+import org.exoplatform.portal.config.model.I18NString;
+import org.exoplatform.portal.config.model.LocalizedString;
 import org.exoplatform.portal.config.model.NavigationFragment;
 import org.exoplatform.portal.config.model.PageNavigation;
 import org.exoplatform.portal.config.model.PageNode;
@@ -36,6 +38,7 @@ import org.exoplatform.portal.mop.navigation.NavigationContext;
 import org.exoplatform.portal.mop.navigation.NavigationState;
 import org.exoplatform.portal.mop.navigation.Node;
 import org.exoplatform.portal.mop.navigation.NodeContext;
+import org.exoplatform.portal.mop.navigation.NodeState;
 import org.exoplatform.portal.mop.navigation.Scope;
 import org.exoplatform.portal.mop.service.NavigationService;
 import org.exoplatform.portal.mop.storage.DescriptionStorage;
@@ -175,6 +178,55 @@ public class TestNavigationFragmentImporterRestoreDefaults extends AbstractKerne
     assertNotNull("a brand-new custom section, nested under 'home' exactly like every real admin section, "
         + "must never be touched by RESTORE_DEFAULTS just because it isn't a top-level fragment child",
                   reloadedHome.getChild("myCustomSection"));
+  }
+
+  public void testReimportKeepsTheIconColorAndDescriptionsSetOnAPage() throws Exception {
+    String siteName = "restore_defaults_decorations_test";
+    createSite(siteName);
+
+    NavigationContext nav = service.loadNavigation(SiteKey.portal(siteName));
+    NodeContext<?> root = service.loadNode(Node.MODEL, nav, Scope.ALL, null);
+    NodeContext<?> home = root.add(null, "home");
+    home.setState(new NodeState.Builder().label("Home").iconColor("#1A2B3C").build());
+    service.saveNode(root, null);
+    descriptionStorage.setDescriptions(home.getId(),
+                                       Collections.singletonMap(Locale.FRENCH,
+                                                                new org.exoplatform.portal.mop.State("Accueil", "Bienvenue")));
+    restartTransaction();
+
+    // the descriptor names the page in French, where a description is stored too
+    PageNode home2 = new PageNode();
+    home2.setName("home");
+    home2.setLabels(new I18NString(new LocalizedString("Home", Locale.ENGLISH), new LocalizedString("Maison", Locale.FRENCH)));
+    NavigationFragment fragment = new NavigationFragment();
+    fragment.setParentURI(null);
+    fragment.getNodes().add(home2);
+    PageNavigation src = new PageNavigation(SiteType.PORTAL.getName(), siteName);
+    src.setPriority(1);
+    src.addFragment(fragment);
+
+    new NavigationImporter(Locale.ENGLISH, ImportMode.RESTORE_DEFAULTS, src, service, descriptionStorage).perform();
+    restartTransaction();
+
+    nav = service.loadNavigation(SiteKey.portal(siteName));
+    NodeContext<?> reloadedHome = service.loadNode(Node.MODEL, nav, Scope.ALL, null).get("home");
+    assertEquals("#1A2B3C", reloadedHome.getState().getIconColor());
+    org.exoplatform.portal.mop.State french = descriptionStorage.getDescriptions(reloadedHome.getId()).get(Locale.FRENCH);
+    assertNotNull(french);
+    assertEquals("Maison", french.getName());
+    assertEquals("Bienvenue", french.getDescription());
+
+    // a descriptor with one plain label names no language: the stored description stays, without a name
+    home2.setLabels(new I18NString(new LocalizedString("Home")));
+    new NavigationImporter(Locale.ENGLISH, ImportMode.RESTORE_DEFAULTS, src, service, descriptionStorage).perform();
+    restartTransaction();
+
+    reloadedHome = service.loadNode(Node.MODEL, service.loadNavigation(SiteKey.portal(siteName)), Scope.ALL, null).get("home");
+    assertEquals("#1A2B3C", reloadedHome.getState().getIconColor());
+    french = descriptionStorage.getDescriptions(reloadedHome.getId()).get(Locale.FRENCH);
+    assertNotNull(french);
+    assertNull(french.getName());
+    assertEquals("Bienvenue", french.getDescription());
   }
 
   public void testCutItemBetweenTwoDefaultSectionsIsRestoredToItsDefaultLocation() throws Exception {

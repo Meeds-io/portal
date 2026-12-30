@@ -20,8 +20,15 @@ package org.exoplatform.portal.mop.user;
 
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import java.util.ResourceBundle;
+import java.util.function.Function;
+import java.util.stream.Stream;
+
+import org.apache.commons.lang3.StringUtils;
 
 import org.exoplatform.commons.utils.ExpressionUtil;
 import org.exoplatform.commons.utils.HTMLEntityEncoder;
@@ -31,6 +38,8 @@ import org.exoplatform.portal.mop.navigation.NodeContext;
 import org.exoplatform.portal.mop.navigation.NodeState;
 import org.exoplatform.portal.mop.page.PageKey;
 import org.exoplatform.portal.mop.storage.DescriptionStorage;
+import org.exoplatform.services.resources.LocaleConfig;
+import org.exoplatform.services.resources.LocaleConfigService;
 import org.exoplatform.services.resources.ResourceBundleService;
 
 import org.gatein.common.util.EmptyResourceBundle;
@@ -119,6 +128,14 @@ public class UserNode {
     context.setState(new NodeState.Builder(context.getState()).icon(icon).build());
   }
 
+  public String getIconColor() {
+    return context.getState().getIconColor();
+  }
+
+  public void setIconColor(String iconColor) {
+    context.setState(new NodeState.Builder(context.getState()).iconColor(iconColor).build());
+  }
+
   public long getStartPublicationTime() {
     return context.getState().getStartPublicationTime();
   }
@@ -189,8 +206,12 @@ public class UserNode {
       Locale portalLocale = owner.navigation.portal.getLocale();
       DescriptionStorage descriptionStorage = ExoContainerContext.getService(DescriptionStorage.class);
       org.exoplatform.portal.mop.State description = descriptionStorage.resolveDescription(id, portalLocale, userLocale);
-      if (description != null) {
-        resolvedLabel = description.getName();
+      String name = description == null ? null : description.getName();
+      if (name == null) {
+        name = resolveStoredName(descriptionStorage, id, userLocale);
+      }
+      if (name != null) {
+        resolvedLabel = name;
       }
     }
 
@@ -201,6 +222,68 @@ public class UserNode {
 
     //
     return resolvedLabel;
+  }
+
+  /**
+   * @return the node's description in the user's language, else, as for its
+   *         name, in the platform's default language, in English (each
+   *         language read, then its base language) or in the first language,
+   *         by tag, that stores one; null when none does
+   */
+  public String getResolvedDescription() {
+    String id = context.getId();
+    if (id == null) {
+      return null;
+    }
+    DescriptionStorage descriptionStorage = ExoContainerContext.getService(DescriptionStorage.class);
+    String description = resolveDescription(descriptionStorage, id, owner.navigation.portal.getUserLocale());
+    return description == null ? resolveStoredText(descriptionStorage,
+                                                   id,
+                                                   owner.navigation.portal.getUserLocale(),
+                                                   org.exoplatform.portal.mop.State::getDescription) :
+                               description;
+  }
+
+  private String resolveStoredName(DescriptionStorage descriptionStorage, String id, Locale userLocale) {
+    return resolveStoredText(descriptionStorage, id, userLocale, org.exoplatform.portal.mop.State::getName);
+  }
+
+  /**
+   * A language may store a name and no description, or the reverse: the text
+   * comes, as the left menu reads names, from the user's language, else from
+   * the default language, else from English, each read then its base
+   * language, else from the first language, by tag, that stores one; null
+   * when none does
+   */
+  private String resolveStoredText(DescriptionStorage descriptionStorage,
+                                   String id,
+                                   Locale userLocale,
+                                   Function<org.exoplatform.portal.mop.State, String> text) {
+    Map<Locale, org.exoplatform.portal.mop.State> descriptions = descriptionStorage.getDescriptions(id);
+    if (descriptions == null || descriptions.isEmpty()) {
+      return null;
+    }
+    LocaleConfig defaultLocaleConfig = ExoContainerContext.getService(LocaleConfigService.class).getDefaultLocaleConfig();
+    // each language is read, then its base language (ar for ar_OM) when the first stores no such text
+    return Stream.concat(Stream.of(userLocale,
+                                   defaultLocaleConfig == null ? null : defaultLocaleConfig.getLocale(),
+                                   ResourceBundleService.DEFAULT_CROWDIN_LOCALE)
+                               .filter(Objects::nonNull)
+                               .flatMap(locale -> Stream.of(locale, new Locale(locale.getLanguage())))
+                               .map(descriptions::get),
+                         descriptions.entrySet()
+                                     .stream()
+                                     .sorted(Comparator.comparing(entry -> entry.getKey().toLanguageTag()))
+                                     .map(Map.Entry::getValue))
+                 .map(state -> state == null ? null : text.apply(state))
+                 .filter(StringUtils::isNotBlank)
+                 .findFirst()
+                 .orElse(null);
+  }
+
+  private String resolveDescription(DescriptionStorage descriptionStorage, String id, Locale locale) {
+    org.exoplatform.portal.mop.State state = locale == null ? null : descriptionStorage.resolveDescription(id, locale);
+    return state == null || StringUtils.isBlank(state.getDescription()) ? null : state.getDescription();
   }
 
   public void setResolvedLabel(String label) {

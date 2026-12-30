@@ -46,6 +46,8 @@ public final class NodeState implements Serializable {
         /** . */
         private String icon;
 
+        private String iconColor;
+
         /** . */
         private long startPublicationTime;
 
@@ -87,6 +89,7 @@ public final class NodeState implements Serializable {
             }
             this.label = state.label;
             this.icon = state.icon;
+            this.iconColor = state.iconColor;
             this.startPublicationTime = state.startPublicationTime;
             this.endPublicationTime = state.endPublicationTime;
             this.visibility = state.visibility;
@@ -103,6 +106,11 @@ public final class NodeState implements Serializable {
 
         public Builder icon(String icon) {
             this.icon = icon;
+            return this;
+        }
+
+        public Builder iconColor(String iconColor) {
+            this.iconColor = iconColor;
             return this;
         }
 
@@ -140,7 +148,16 @@ public final class NodeState implements Serializable {
         }
 
         public NodeState build() {
-            return new NodeState(label, icon, startPublicationTime, endPublicationTime, visibility, pageRef, siteKey, target, updatedDate);
+            return new NodeState(label,
+                                 icon,
+                                 iconColor,
+                                 startPublicationTime,
+                                 endPublicationTime,
+                                 visibility,
+                                 pageRef,
+                                 siteKey,
+                                 target,
+                                 updatedDate);
         }
     }
 
@@ -149,6 +166,8 @@ public final class NodeState implements Serializable {
 
     /** . */
     private final String icon;
+
+    private final String iconColor;
 
     /** . */
     private final long startPublicationTime;
@@ -169,6 +188,14 @@ public final class NodeState implements Serializable {
 
     private long updatedDate;
 
+    /**
+     * @deprecated use
+     *             {@link #NodeState(String, String, String, long, long, Visibility, PageKey, SiteKey, String, long)}
+     *             or the {@link Builder}, which carry the icon color: a state
+     *             built with this constructor has none, so saving it clears the
+     *             node's stored icon color. Since 7.3.0.57, not for removal.
+     */
+    @Deprecated
     public NodeState(String label,
                      String icon,
                      long startPublicationTime,
@@ -178,8 +205,22 @@ public final class NodeState implements Serializable {
                      SiteKey siteKey,
                      String target,
                      long updatedDate) {
+        this(label, icon, null, startPublicationTime, endPublicationTime, visibility, pageRef, siteKey, target, updatedDate);
+    }
+
+    public NodeState(String label, // NOSONAR
+                     String icon,
+                     String iconColor,
+                     long startPublicationTime,
+                     long endPublicationTime,
+                     Visibility visibility,
+                     PageKey pageRef,
+                     SiteKey siteKey,
+                     String target,
+                     long updatedDate) {
         this.label = label;
         this.icon = icon;
+        this.iconColor = iconColor;
         this.startPublicationTime = startPublicationTime;
         this.endPublicationTime = endPublicationTime;
         this.visibility = visibility;
@@ -195,6 +236,10 @@ public final class NodeState implements Serializable {
 
     public String getIcon() {
         return icon;
+    }
+
+    public String getIconColor() {
+        return iconColor;
     }
 
     public long getStartPublicationTime() {
@@ -242,6 +287,7 @@ public final class NodeState implements Serializable {
         if (o instanceof NodeState) {
             NodeState that = (NodeState) o;
             return Safe.equals(label, that.label) && Safe.equals(icon, that.icon)
+                    && Safe.equals(iconColor, that.iconColor)
                     && Safe.equals(startPublicationTime, that.startPublicationTime)
                     && Safe.equals(endPublicationTime, that.endPublicationTime) && Safe.equals(visibility, that.visibility)
                     && Safe.equals(pageRef, that.pageRef) && Safe.equals(target, that.target);
@@ -251,7 +297,7 @@ public final class NodeState implements Serializable {
 
     @Override
     public String toString() {
-        return "NodeState[label=" + label + ",icon=" + icon + ",startPublicationTime=" + startPublicationTime
+        return "NodeState[label=" + label + ",icon=" + icon + ",iconColor=" + iconColor + ",startPublicationTime=" + startPublicationTime
                 + ",endPublicationTime=" + endPublicationTime + ",visibility=" + visibility + ",pageRef=" + pageRef + "]";
     }
 

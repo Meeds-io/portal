@@ -63,6 +63,9 @@ public class NodeEntity implements Serializable {
   @Column(name = "ICON", length = 200)
   private String            icon;
 
+  @Column(name = "ICON_COLOR", length = 20)
+  private String            iconColor;
+
   @Column(name = "START_TIME")
   private long              startTime;
 
@@ -127,6 +130,14 @@ public class NodeEntity implements Serializable {
 
   public void setIcon(String icon) {
     this.icon = icon;
+  }
+
+  public String getIconColor() {
+    return iconColor;
+  }
+
+  public void setIconColor(String iconColor) {
+    this.iconColor = iconColor;
   }
 
   public long getStartTime() {

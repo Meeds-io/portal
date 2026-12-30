@@ -122,6 +122,7 @@ public class NavigationServiceImpl implements NavigationService {
                                         sourceChild.getName(),
                                         new NodeState(state.getLabel(),
                                                       state.getIcon(),
+                                                      state.getIconColor(),
                                                       state.getStartPublicationTime(),
                                                       state.getEndPublicationTime(),
                                                       state.getVisibility(),

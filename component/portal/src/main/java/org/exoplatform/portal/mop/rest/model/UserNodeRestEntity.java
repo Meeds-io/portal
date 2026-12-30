@@ -58,6 +58,10 @@ public class UserNodeRestEntity {
 
   private String                   icon;
 
+  private String                   iconColor;
+
+  private String                   description;
+
   private String                   target;
 
   private SiteKey                  siteKey;
@@ -83,6 +87,8 @@ public class UserNodeRestEntity {
     this.id = userNode.getId();
     this.uri = userNode.getURI();
     this.icon = userNode.getIcon();
+    this.iconColor = userNode.getIconColor();
+    this.description = userNode.getResolvedDescription();
     this.visibility = userNode.getVisibility();
     this.name = userNode.getName();
     this.startPublicationTime = userNode.getStartPublicationTime();

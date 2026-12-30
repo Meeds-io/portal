@@ -323,6 +323,7 @@ public class NavigationStorageImpl implements NavigationStorage {
     }
     entity.setEndTime(state.getEndPublicationTime());
     entity.setIcon(state.getIcon());
+    entity.setIconColor(state.getIconColor());
     entity.setLabel(state.getLabel());
     if (state.getPageRef() != null) {
       PageEntity page = pageDAO.findByKey(state.getPageRef());
@@ -358,6 +359,7 @@ public class NavigationStorageImpl implements NavigationStorage {
     NodeState.Builder builder = new NodeState.Builder();
     builder.endPublicationTime(node.getEndTime())
            .icon(node.getIcon())
+           .iconColor(node.getIconColor())
            .label(node.getLabel())
            .startPublicationTime(node.getStartTime())
            .visibility(node.getVisibility())
