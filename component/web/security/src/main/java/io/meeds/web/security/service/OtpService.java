@@ -94,7 +94,8 @@ public class OtpService {
    * @param otpMethod OTP method name
    * @param otpCode code to validate
    * @throws IllegalAccessException when the code is blank, wrong, expired,
-   *           already consumed, or when the user exceeded the allowed attempts
+   *           already consumed, when the user exceeded the allowed attempts, or
+   *           when the attempt could not be counted
    */
   public void validateAndConsumeOtp(String userName, String otpMethod, String otpCode) throws IllegalAccessException {
     validateOtp(userName, otpMethod, otpCode);
