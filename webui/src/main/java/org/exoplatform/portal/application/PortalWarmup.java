@@ -73,7 +73,8 @@ public class PortalWarmup implements Runnable {
   /**
    * Servlet context attribute set while the warm-up is pending: the instant, in
    * milliseconds since the epoch, up to which the health check says the server
-   * is not ready. Same name as in the distribution's health check.
+   * is not ready, {@link Long#MAX_VALUE} while the thread waits for the
+   * server's start. Same name as in the distribution's health check.
    */
   static final String         PENDING_ATTRIBUTE = "org.exoplatform.portal.warmup.until";
 
@@ -122,11 +123,28 @@ public class PortalWarmup implements Runnable {
     if (warmup.servletContext.getAttribute(PENDING_ATTRIBUTE) != null) {
       return null;
     }
-    // Before the server can answer a request
-    warmup.sayPending();
     Thread thread = new Thread(warmup, THREAD_NAME);
     thread.setDaemon(true);
-    thread.start();
+    return warmup.launch(thread);
+  }
+
+  /**
+   * Says the warm-up is pending, then starts its thread: a thread that does not
+   * start leaves nothing pending.
+   */
+  Thread launch(Thread thread) {
+    // Before the server can answer a request, with a value that cannot pass:
+    // the wait for the server's start has its own limit
+    sayPending(Long.MAX_VALUE);
+    boolean started = false;
+    try {
+      thread.start();
+      started = true;
+    } finally {
+      if (!started) {
+        servletContext.removeAttribute(PENDING_ATTRIBUTE);
+      }
+    }
     return thread;
   }
 
@@ -136,7 +154,7 @@ public class PortalWarmup implements Runnable {
     try {
       ServerStartupWaiter.awaitServerStartup(container, "Portal warm-up");
       // The bound counts from the server's start
-      sayPending();
+      sayPending(System.currentTimeMillis() + READY_TIMEOUT.toMillis());
       compileTemplates(container.getComponentInstanceOfType(TemplateService.class));
       String configuredUrl = PropertyManager.getProperty(URL_PROPERTY);
       URI uri = warmupUri(configuredUrl, getMBeanServer(), container.getContext().getName());
@@ -334,8 +352,8 @@ public class PortalWarmup implements Runnable {
     }
   }
 
-  private void sayPending() {
-    servletContext.setAttribute(PENDING_ATTRIBUTE, System.currentTimeMillis() + READY_TIMEOUT.toMillis());
+  private void sayPending(long until) {
+    servletContext.setAttribute(PENDING_ATTRIBUTE, until);
   }
 
   private MBeanServer getMBeanServer() {

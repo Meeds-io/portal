@@ -53,6 +53,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import javax.management.MBeanServer;
@@ -342,6 +343,41 @@ public class PortalWarmupTest {
       }
     }
     assertFalse(first.isAlive());
+    assertEquals(Map.of(), attributes);
+  }
+
+  @Test
+  public void testItsBoundCannotPassWhileTheServerStarts() throws Exception {
+    Map<String, Object> attributes = new ConcurrentHashMap<>();
+    ServletContext servletContext = servletContext(attributes);
+    ExoContainer container = container(mock(TemplateService.class));
+    AtomicBoolean serverStarted = new AtomicBoolean();
+    when(container.isStarted()).thenAnswer(invocation -> serverStarted.get());
+
+    Thread warmup = PortalWarmup.start(container, application(servletContext));
+    try {
+      // However long the server takes to start
+      assertEquals(Long.MAX_VALUE, attributes.get("org.exoplatform.portal.warmup.until"));
+    } finally {
+      serverStarted.set(true);
+      warmup.join(10_000);
+    }
+    assertEquals(Map.of(), attributes);
+  }
+
+  @Test
+  public void testAWarmupWhoseThreadDoesNotStartIsNotPending() throws Exception {
+    Map<String, Object> attributes = new ConcurrentHashMap<>();
+    ServletContext servletContext = servletContext(attributes);
+    PortalWarmup warmup = new PortalWarmup(null, servletContext, null);
+    // A thread that has already run refuses to start
+    Thread thread = new Thread(() -> {
+    });
+    thread.start();
+    thread.join();
+
+    assertThrows(IllegalThreadStateException.class, () -> warmup.launch(thread));
+    verify(servletContext).setAttribute("org.exoplatform.portal.warmup.until", Long.MAX_VALUE);
     assertEquals(Map.of(), attributes);
   }
 
