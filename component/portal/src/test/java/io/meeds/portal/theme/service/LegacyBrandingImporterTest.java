@@ -21,6 +21,7 @@ package io.meeds.portal.theme.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.Mockito.lenient;
@@ -163,6 +164,16 @@ public class LegacyBrandingImporterTest {
   }
 
   @Test
+  void aSettingThatCannotBeReadFailsTheRead() {
+    org.mockito.Mockito.doThrow(new IllegalStateException("down"))
+                       .when(settingService)
+                       .getOrThrow(org.mockito.ArgumentMatchers.any(),
+                                   org.mockito.ArgumentMatchers.any(),
+                                   org.mockito.ArgumentMatchers.anyString());
+    assertThrows(IllegalStateException.class, importer::read);
+  }
+
+  @Test
   void theTertiaryDeleteRunsWhenTheSettingExistsAndNeverFails() {
     stubSetting(org.exoplatform.portal.branding.BrandingServiceImpl.BRANDING_CONTEXT,
                 org.exoplatform.portal.branding.BrandingServiceImpl.BRANDING_SCOPE,
@@ -190,8 +201,10 @@ public class LegacyBrandingImporterTest {
                            org.exoplatform.commons.api.settings.data.Scope scope,
                            String key,
                            String value) {
-    lenient().when(settingService.get(context, scope, key))
-             .thenReturn((org.exoplatform.commons.api.settings.SettingValue) org.exoplatform.commons.api.settings.SettingValue.create(value));
+    org.exoplatform.commons.api.settings.SettingValue settingValue =
+                                                                   org.exoplatform.commons.api.settings.SettingValue.create(value);
+    lenient().when(settingService.get(context, scope, key)).thenReturn(settingValue);
+    lenient().when(settingService.getOrThrow(context, scope, key)).thenReturn(settingValue);
   }
 
   @Test

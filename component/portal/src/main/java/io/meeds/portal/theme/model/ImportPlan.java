@@ -51,6 +51,9 @@ public class ImportPlan {
   /** Branding file column to the file read from its configured path, null when the path yielded nothing. */
   private Map<String, Long>   defaultCopies  = new HashMap<>();
 
+  /** True once the import is written: only its commit can still fail, and one that fails may have been applied. */
+  private boolean             written;
+
   public List<Long> getAllCopies() {
     List<Long> copies = new ArrayList<>(imageCopies.values());
     if (logoCopy != null) {
