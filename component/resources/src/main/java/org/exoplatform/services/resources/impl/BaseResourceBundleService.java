@@ -45,6 +45,7 @@ import org.exoplatform.container.PortalContainer;
 import org.exoplatform.container.RootContainer.PortalContainerPostInitTask;
 import org.exoplatform.container.xml.InitParams;
 import org.exoplatform.services.cache.ExoCache;
+import org.exoplatform.services.cache.ExpireKeyStartWithSelector;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 import org.exoplatform.services.resources.ExoResourceBundle;
@@ -57,11 +58,14 @@ import org.exoplatform.services.resources.ResourceBundleData;
 import org.exoplatform.services.resources.ResourceBundleService;
 
 import jakarta.servlet.ServletContext;
+import lombok.SneakyThrows;
 
 /**
  * Created by The eXo Platform SAS Mar 9, 2007
  */
 public abstract class BaseResourceBundleService implements ResourceBundleService, Startable {
+
+  private static final String                                                 MERGED_BUNDLE_ID_PREFIX = "merge:";
 
   protected static final Log                                                  LOG         =
                                                                                   ExoLogger.getLogger("org.exoplatform.services.resources");
@@ -86,21 +90,7 @@ public abstract class BaseResourceBundleService implements ResourceBundleService
 
   private volatile FutureCache<String, ResourceBundle, ResourceBundleContext> futureCache_;
 
-  private final Loader<String, ResourceBundle, ResourceBundleContext>         loader_     =
-                                                                                      new Loader<String, ResourceBundle, ResourceBundleContext>() {
-                                                                                                                                                                                /**
-                                                                                                                                                                                 * {@inheritDoc}
-                                                                                                                                                                                 */
-                                                                                                                                                                                public ResourceBundle retrieve(ResourceBundleContext context,
-                                                                                                                                                                                                               String key) throws Exception {
-                                                                                                                                                                                  ResourceBundle resourceBundle =
-                                                                                                                                                                                                                context.get(key);
-                                                                                                                                                                                  return resourceBundle
-                                                                                                                                                                                      == null ?
-                                                                                                                                                                                              ExoResourceBundle.NULL_OBJECT :
-                                                                                                                                                                                              resourceBundle;
-                                                                                                                                                                                }
-                                                                                                                                                                              };
+  private final Loader<String, ResourceBundle, ResourceBundleContext>         loader_     = ResourceBundleContext::get;
 
   private volatile List<String>                                               initResources_;
 
@@ -250,7 +240,7 @@ public abstract class BaseResourceBundleService implements ResourceBundleService
         data.setCountry(country);
         data.setVariant(variant);
         data.setData(content);
-        saveResourceBundle(data);
+        storeLoadedResourceBundle(data);
       }
     } catch (Exception ex) {
       LOG.error("Error while reading the resource bundle : " + baseName, ex);
@@ -379,7 +369,23 @@ public abstract class BaseResourceBundleService implements ResourceBundleService
     for (String resource : getInitResources_()) {
       initResources(resource, locale, getCurrentClassLoader());
     }
+    if (DEFAULT_CROWDIN_LOCALE.equals(locale)) {
+      // The other languages fall back on it
+      forgetBundles(getInitResources_());
+    }
     localeList_.add(locale.toLanguageTag());
+  }
+
+  /**
+   * Stores a bundle that the load of a language read from its file. By default
+   * it is saved as any bundle. A subclass may remove from the cache the entry of
+   * this bundle only, since a language is read from the store once all of its
+   * files are stored
+   *
+   * @param data the bundle read
+   */
+  protected void storeLoadedResourceBundle(ResourceBundleData data) {
+    saveResourceBundle(data);
   }
 
   /**
@@ -390,6 +396,37 @@ public abstract class BaseResourceBundleService implements ResourceBundleService
    */
   protected final void invalidate(String name) {
     cache_.remove(name);
+  }
+
+  /**
+   * Removes from the cache what a saved or removed bundle makes stale: its
+   * entry, those of every language of its base name, which hold the content of
+   * the default language or "nothing" when they have none of their own, and
+   * every merged bundle, which may hold it
+   *
+   * @param data the bundle saved or removed
+   */
+  protected final void invalidate(ResourceBundleData data) {
+    invalidate(data.getId());
+    forgetBundles(Collections.singletonList(data.getName()));
+  }
+
+  /**
+   * Removes from the cache the entries of every language of these bundles and
+   * every merged bundle. The loads in flight are forgotten before each sweep,
+   * since a load that read the former content would otherwise write it back
+   *
+   * @param names the base names of the bundles
+   */
+  @SneakyThrows
+  private void forgetBundles(Collection<String> names) {
+    getFutureCache().clearFutures();
+    for (String name : names) {
+      cache_.select(new ExpireKeyStartWithSelector<>(name + "_"));
+    }
+    // A merge loaded meanwhile may hold an entry not removed yet
+    getFutureCache().clearFutures();
+    cache_.select(new ExpireKeyStartWithSelector<>(MERGED_BUNDLE_ID_PREFIX));
   }
 
   public ResourceBundle getResourceBundle(String name, Locale locale, ClassLoader cl) {
@@ -445,7 +482,7 @@ public abstract class BaseResourceBundleService implements ResourceBundleService
       return IdentityResourceBundle.getInstance();
     }
     List<String> bundleNames = Stream.of(names).distinct().toList();
-    String id = "merge:" + bundleNames.hashCode() + locale.toLanguageTag().hashCode() + cl.hashCode();
+    String id = MERGED_BUNDLE_ID_PREFIX + bundleNames.hashCode() + locale.toLanguageTag().hashCode() + cl.hashCode();
     return getFutureCache().get(new GetResourceBundleContext(bundleNames.toArray(String[]::new), locale, cl), id);
   }
 
@@ -453,13 +490,7 @@ public abstract class BaseResourceBundleService implements ResourceBundleService
     if (futureCache_ == null) {
       synchronized (this) {
         if (futureCache_ == null) {
-          futureCache_ = new FutureExoCache<String, ResourceBundle, ResourceBundleContext>(loader_, cache_) {
-            @Override
-            public ResourceBundle get(String key) {
-              ResourceBundle resourceBundle = super.get(key);
-              return resourceBundle == ExoResourceBundle.NULL_OBJECT ? null : resourceBundle;
-            }
-          };
+          futureCache_ = new FutureExoCache<>(loader_, cache_);
         }
       }
     }
@@ -474,6 +505,13 @@ public abstract class BaseResourceBundleService implements ResourceBundleService
   private abstract static class ResourceBundleContext {
     /**
      * Get the resource bundle corresponding to the context
+     *
+     * @return the bundle; {@link ExoResourceBundle#NULL_OBJECT} when there is
+     *         none, which the cache keeps; or null when the load failed, which
+     *         the cache doesn't keep. Several bundles merged are kept even when
+     *         the load of one of them failed: without that one when it is read
+     *         from the store, without that one and those after it when it is
+     *         read from the class path
      */
     abstract ResourceBundle get(String id);
   }
@@ -515,9 +553,10 @@ public abstract class BaseResourceBundleService implements ResourceBundleService
 
       if (result != null) {
         return result;
-      } else {
-        return parent == null ? ExoResourceBundle.NULL_OBJECT : parent;
+      } else if (parent != null) {
+        return parent;
       }
+      return e == null ? ExoResourceBundle.NULL_OBJECT : null;
     }
 
     private ResourceBundle getContent(String _name, ResourceBundle parent, Locale defaultLocale) throws Exception {
@@ -557,7 +596,6 @@ public abstract class BaseResourceBundleService implements ResourceBundleService
      */
     @Override
     ResourceBundle get(String id) {
-      ResourceBundle res = null;
       // local resources is not yet loaded
       if (!localeList_.contains(locale.toLanguageTag())) {
         // force the load of local resources
@@ -566,14 +604,15 @@ public abstract class BaseResourceBundleService implements ResourceBundleService
       try {
         String rootId = name + "_" + DEFAULT_CROWDIN_LANGUAGE;
         ResourceBundle parent = getResourceBundleFromDb(rootId, null, locale);
-        res = getResourceBundleFromDb(id, parent, locale);
+        ResourceBundle res = getResourceBundleFromDb(id, parent, locale);
         if (res == null) {
           res = parent;
         }
+        return res == null ? ExoResourceBundle.NULL_OBJECT : res;
       } catch (Exception ex) {
         LOG.error("Error: " + id, ex);
+        return null;
       }
-      return res;
     }
   }
 
