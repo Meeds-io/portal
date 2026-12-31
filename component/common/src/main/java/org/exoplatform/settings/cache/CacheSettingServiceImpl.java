@@ -111,8 +111,9 @@ public class CacheSettingServiceImpl implements SettingService {
 
   /**
    * Saves the value in the database only when none is stored, whichever node
-   * stores it, then evicts the key from the cache so that the next read loads
-   * the stored value, whether it is this call's or another one's.
+   * stores it, then evicts the key from the cache, also when the call fails, so
+   * that the next read loads the stored value, whether it is this call's or
+   * another one's.
    *
    * @param context context with which the specified value is to be associated
    * @param scope scope with which the specified value is to be associated
@@ -124,9 +125,34 @@ public class CacheSettingServiceImpl implements SettingService {
    */
   @Override
   public boolean setIfAbsent(Context context, Scope scope, String key, SettingValue<?> value) {
-    boolean saved = service.setIfAbsent(context, scope, key, value);
-    evict(new SettingKey(context, scope, key));
-    return saved;
+    try {
+      return service.setIfAbsent(context, scope, key, value);
+    } finally {
+      evictWritten(context, scope, key);
+    }
+  }
+
+  /**
+   * Replaces the value in the database only when it holds the expected one,
+   * whichever node stored it, then evicts the key from the cache, also when the
+   * call fails, so that the next read loads the stored value, whether it was
+   * replaced or not.
+   *
+   * @param context context with which the specified value is associated
+   * @param scope scope with which the specified value is associated
+   * @param key key with which the specified value is associated
+   * @param expected the value that must be stored
+   * @param value the value to store
+   * @return true when this call stored the value
+   * @LevelAPI Experimental
+   */
+  @Override
+  public boolean replace(Context context, Scope scope, String key, SettingValue<?> expected, SettingValue<?> value) {
+    try {
+      return service.replace(context, scope, key, expected, value);
+    } finally {
+      evictWritten(context, scope, key);
+    }
   }
 
   /**
@@ -283,6 +309,17 @@ public class CacheSettingServiceImpl implements SettingService {
       futureExoCache.removeFuture(settingKey);
       futureExoCache.remove(settingKey);
     });
+  }
+
+  /**
+   * Evicts the key of a conditional write once it ends, also when it failed, as
+   * its value may have been stored. A call refused for a missing argument has
+   * no key to evict.
+   */
+  private void evictWritten(Context context, Scope scope, String key) {
+    if (context != null && scope != null && key != null) {
+      evict(new SettingKey(context, scope, key));
+    }
   }
 
   private void evict(SettingCacheSelector selector) {

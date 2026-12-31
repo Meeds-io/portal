@@ -69,6 +69,30 @@ public class JPASettingServiceImplEventTest extends CommonsDAOJPAImplTest {
     assertEquals(listener.eventype, EventType.SETTING_SET);
   }
 
+  public void testEventForReplaceMethodAfterASuccessOnly() {
+    ListenerImpl listener = new ListenerImpl();
+    listener.setName(EventType.SETTING_SET.toString());
+    Scope spaceScope = Scope.SPACE.id("space");
+    settingService.set(Context.USER, spaceScope, "replaced", SettingValue.create("a"));
+    eventManager.addEventListener(listener);
+
+    assertFalse(settingService.replace(Context.USER,
+                                       spaceScope,
+                                       "replaced",
+                                       SettingValue.create("other"),
+                                       SettingValue.create("b")));
+    assertNull(listener.eventype);
+
+    assertTrue(settingService.replace(Context.USER,
+                                      spaceScope,
+                                      "replaced",
+                                      SettingValue.create("a"),
+                                      SettingValue.create("b")));
+    assertEquals(new SettingKey(Context.USER, spaceScope, "replaced"), listener.settingContext);
+    assertEquals("b", listener.settingValue.getValue());
+    assertEquals(EventType.SETTING_SET, listener.eventype);
+  }
+
   public void testEventForKeyRemove() {
     ListenerImpl listener = new ListenerImpl();
     listener.setName(EventType.SETTING_REMOVE_KEY.toString());
