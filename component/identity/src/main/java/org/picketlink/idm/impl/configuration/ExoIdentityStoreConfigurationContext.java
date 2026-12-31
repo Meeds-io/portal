@@ -43,10 +43,10 @@ import java.util.stream.Collectors;
  *     <ul>
  *       <li>exo.ldap.users.attributes.custom.names: comma-separated list of names of new custom attributes for users</li>
  *       <li>exo.ldap.groups.attributes.custom.names: comma-separated list of names of new custom attributes for groups</li>
- *       <li>exo.ldap.{users|groups}.attributes.custom.{name}.mapping: name of the LDAP attribute mapped with the custom attribute (defaults to the attribute name)</li>
- *       <li>exo.ldap.{users|groups}.attributes.custom.{name}.type: type of the LDAP attribute mapped with the custom attribute, can be "text" or "binary" (defaults to "text")</li>
- *       <li>exo.ldap.{users|groups}.attributes.custom.{name}.isRequired: is the custom attribute mandatory ? (defaults to false)</li>
- *       <li>exo.ldap.{users|groups}.attributes.custom.{name}.isMultivalued: is the custom attribute multi-valued ? (defaults to false)</li>
+ *       <li>exo.ldap.{users|groups}.attributes.{name}.mapping: name of the LDAP attribute mapped with the custom attribute (defaults to the attribute name)</li>
+ *       <li>exo.ldap.{users|groups}.attributes.{name}.type: type of the LDAP attribute mapped with the custom attribute, can be "text" or "binary" (defaults to "text")</li>
+ *       <li>exo.ldap.{users|groups}.attributes.{name}.isRequired: is the custom attribute mandatory ? (defaults to false)</li>
+ *       <li>exo.ldap.{users|groups}.attributes.{name}.isMultivalued: is the custom attribute multi-valued ? (defaults to false)</li>
  *     </ul>
  *   </li>
  *   <li>convert ctxDNs to support semicolon-separated format:
@@ -115,7 +115,13 @@ public class ExoIdentityStoreConfigurationContext implements IdentityStoreConfig
     if(StringUtils.isNotBlank(customAttributesNamesProperty)) {
       //
       String[] customAttributesNames = customAttributesNamesProperty.split(",");
-      for(String name : customAttributesNames) {
+      for(String customAttributeName : customAttributesNames) {
+        String name = customAttributeName.trim();
+        // A padded name must not replace the mapping of an attribute already declared
+        boolean padded = !name.equals(customAttributeName);
+        if(name.isEmpty() || (padded && isDeclared(attributes, name))) {
+          continue;
+        }
         String mapping = PropertyManager.getProperty(attributesPropertyPrefix + name + ".mapping");
         String type = PropertyManager.getProperty(attributesPropertyPrefix + name + ".type");
         String isRequired = PropertyManager.getProperty(attributesPropertyPrefix + name + ".isRequired");
@@ -134,6 +140,10 @@ public class ExoIdentityStoreConfigurationContext implements IdentityStoreConfig
     }
 
     return attributes;
+  }
+
+  private boolean isDeclared(List<IdentityObjectAttributeMetaData> attributes, String name) {
+    return attributes.stream().anyMatch(attribute -> name.equals(attribute.getName()));
   }
 
   protected List<String> convertCtxDNs(IdentityObjectTypeMetaData supportedIdentityType) {
