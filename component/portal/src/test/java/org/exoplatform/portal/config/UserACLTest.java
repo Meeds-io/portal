@@ -20,29 +20,40 @@ package org.exoplatform.portal.config;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.MockedStatic;
 
+import org.exoplatform.container.ExoContainerContext;
 import org.exoplatform.container.xml.InitParams;
 import org.exoplatform.container.xml.ValueParam;
 import org.exoplatform.portal.config.model.Page;
 import org.exoplatform.portal.config.model.PortalConfig;
+import org.exoplatform.services.cache.CacheService;
+import org.exoplatform.services.cache.RemoteChangeListener;
+import org.exoplatform.services.cache.concurrent.ConcurrentFIFOExoCache;
 import org.exoplatform.services.organization.OrganizationService;
 import org.exoplatform.services.organization.User;
 import org.exoplatform.services.organization.UserHandler;
 import org.exoplatform.services.organization.UserStatus;
+import org.exoplatform.services.security.Authenticator;
 import org.exoplatform.services.security.Identity;
 import org.exoplatform.services.security.IdentityConstants;
+import org.exoplatform.services.security.IdentityRegistry;
 import org.exoplatform.services.security.MembershipEntry;
 
 public class UserACLTest {
@@ -246,6 +257,35 @@ public class UserACLTest {
     return new Identity(username, List.of(new MembershipEntry(group, membershipType)));
   }
 
+  @Test
+  public void shouldBuildAgainAnIdentityRemovedByAnotherServerWhileItWasBuilt() throws Exception {
+    RemotelyChangedCache cache = new RemotelyChangedCache();
+    CacheService cacheService = mock(CacheService.class);
+    doReturn(cache).when(cacheService).getCacheInstance("portal.IdentityRegistry");
+    Authenticator authenticator = mock(Authenticator.class);
+    Identity former = identity("doe_john");
+    Identity current = identity("doe_john");
+    when(authenticator.createIdentity("doe_john")).thenAnswer(invocation -> {
+      cache.removeByAnotherServer("doe_john");
+      return former;
+    }).thenReturn(current);
+    IdentityRegistry identityRegistry = new IdentityRegistry(cacheService);
+
+    try (MockedStatic<ExoContainerContext> container = mockStatic(ExoContainerContext.class)) {
+      container.when(() -> ExoContainerContext.getService(CacheService.class)).thenReturn(cacheService);
+      container.when(() -> ExoContainerContext.getService(Authenticator.class)).thenReturn(authenticator);
+      container.when(() -> ExoContainerContext.getService(IdentityRegistry.class)).thenReturn(identityRegistry);
+      InitParams params = new InitParams();
+      params.addParameter(valueParam("portal.administrator.groups", ADMINISTRATORS_GROUP));
+      UserACL acl = new UserACL(params);
+
+      assertSame(former, acl.getUserIdentity("doe_john"));
+      assertNull(cache.get("doe_john"));
+      assertSame(current, acl.getUserIdentity("doe_john"));
+      assertSame(current, cache.get("doe_john"));
+    }
+  }
+
   private void existingUsers(String... usernames) throws Exception {
     for (String username : usernames) {
       when(userHandler.findUserByName(username, UserStatus.ANY)).thenReturn(mock(User.class));
@@ -268,6 +308,26 @@ public class UserACLTest {
     param.setName(name);
     param.setValue(value);
     return param;
+  }
+
+  /**
+   * A cache that tells its listeners of a change of another server before it
+   * applies it, as the asynchronously invalidated cache does.
+   */
+  private static class RemotelyChangedCache extends ConcurrentFIFOExoCache<String, Identity> {
+
+    private final List<RemoteChangeListener<? super String>> listeners = new ArrayList<>();
+
+    @Override
+    public void addRemoteChangeListener(RemoteChangeListener<? super String> listener) {
+      listeners.add(listener);
+    }
+
+    void removeByAnotherServer(String key) {
+      listeners.forEach(listener -> listener.onRemoteChange(key));
+      removeLocal(key);
+    }
+
   }
 
 }

@@ -72,9 +72,7 @@ public class PicketLinkIDMOrganizationServiceImpl extends BaseOrganizationServic
   private static final boolean               traceLoggingEnabled  = log.isTraceEnabled();
 
   // The cache evictions of the thread's writes, run again once its IDM
-  // transaction has ended: a copy cached before the commit is removed then,
-  // but a load still running on another node, or one already writing its
-  // result on this one, keeps its copy until the entry expires
+  // transaction has ended: a copy cached before the commit is removed then.
   private final ThreadLocal<List<Runnable>>  afterTransaction     = new ThreadLocal<>();
 
   // Indicates whether any call to startRequest and endRequest is accepted

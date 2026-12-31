@@ -150,6 +150,15 @@ public abstract class FutureCache<K, V, C> {
   protected abstract void putOnly(K key, V value);
 
   /**
+   * Removes, from this server only, the value a load wrote while it was
+   * forgotten. Does nothing by default.
+   *
+   * @param key the key of the value
+   */
+  protected void removeOnly(K key) {
+  }
+
+  /**
    * Perform a cache lookup for the specified key within the specified context.
    * When the value cannot be loaded (because it does not exist or it failed or
    * anything else that does not come to my mind), the value null is returned.

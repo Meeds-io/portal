@@ -242,8 +242,8 @@ public class CacheNavigationStorage extends NavigationStorageImpl {
    * Inside a transaction, the eviction is run again once the transaction
    * completes: a concurrent read made before the commit caches the previous
    * navigation state again. The loads in flight are invalidated first so that
-   * they don't cache it either, unless one is already writing its result: the
-   * cache expiry is then the backstop.
+   * they don't keep it either: one already writing its result removes it once
+   * written.
    */
   private void evict(Runnable eviction) {
     Runnable invalidatingEviction = () -> {

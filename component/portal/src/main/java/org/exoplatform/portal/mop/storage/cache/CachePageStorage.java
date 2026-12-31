@@ -116,8 +116,8 @@ public class CachePageStorage extends PageStorageImpl {
    * Inside a transaction, the page is removed from the cache again once the
    * transaction completes: a concurrent read made before the commit caches the
    * previous state of the page again. The load in flight is invalidated first
-   * so that it doesn't cache it either, unless it's already writing its
-   * result: the cache expiry is then the backstop.
+   * so that it doesn't keep it either: one already writing its result removes
+   * it once written.
    */
   private void removeFromCache(PageKey pageKey) {
     Runnable eviction = () -> {

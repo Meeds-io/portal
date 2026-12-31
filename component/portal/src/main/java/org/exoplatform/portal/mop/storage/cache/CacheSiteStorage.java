@@ -155,8 +155,8 @@ public class CacheSiteStorage extends SiteStorageImpl {
    * Inside a transaction, the site is removed from the cache again once the
    * transaction completes: a concurrent read made before the commit caches the
    * previous state of the site again. The loads in flight are invalidated
-   * first so that they don't cache it either, unless one is already writing
-   * its result: the cache expiry is then the backstop.
+   * first so that they don't keep it either: one already writing its result
+   * removes it once written.
    */
   private void removeFromCache(SiteKey siteKey) {
     Runnable eviction = () -> {

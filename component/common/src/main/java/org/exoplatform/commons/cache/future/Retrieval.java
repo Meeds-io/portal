@@ -73,9 +73,15 @@ class Retrieval<K, V, C> implements Callable<V> {
         if (value != null) {
             // Cache it, it is made available to other threads (unless someone removes it).
             // An eviction that happened while this load was running wins: writing the value
-            // now would put back exactly what the eviction meant to drop.
+            // now would put back exactly what the eviction meant to drop. An eviction that
+            // forgets the load before it removes the entry, as the announced change of another
+            // server does, cannot be overtaken: a value written before the removal is removed
+            // by it, and one written after it finds the load forgotten once written.
             if (!invalidated) {
                 cache.putOnly(key, value);
+                if (invalidated) {
+                    cache.removeOnly(key);
+                }
             }
 
             // Return value

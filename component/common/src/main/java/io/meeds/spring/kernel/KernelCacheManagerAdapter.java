@@ -149,11 +149,8 @@ public class KernelCacheManagerAdapter implements CacheManager {
           // pre-eviction load, get the stale value and let it be re-cached —
           // leaving the entry stale until the TTL instead of until the eviction.
           //
-          // Not absolute: a load that has already passed its invalidation check
-          // can still write between that check and its own put. That window is
-          // a few instructions rather than a whole load duration, and the cache
-          // TTL remains the backstop, as it is for every other staleness source
-          // here.
+          // A load that passed its invalidation check before this and writes
+          // after the removal checks again once written, and removes its value.
           futureCache.removeFuture(serializableKey);
           cacheInstance.remove(serializableKey);
         }

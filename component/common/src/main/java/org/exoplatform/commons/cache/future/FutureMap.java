@@ -63,4 +63,9 @@ public class FutureMap<K extends Serializable, V, C> extends FutureCache<K, V, C
     {
         put(key, value);
     }
+
+    @Override
+    protected void removeOnly(K key) {
+        data.remove(key);
+    }
 }
