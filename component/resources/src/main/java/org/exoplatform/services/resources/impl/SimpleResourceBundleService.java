@@ -85,14 +85,21 @@ public class SimpleResourceBundleService extends BaseResourceBundleService {
       return null;
     }
     ResourceBundleData data = bundles.remove(id);
-    invalidate(id);
+    if (data != null) {
+      invalidate(data);
+    }
     return data;
   }
 
   public void saveResourceBundle(ResourceBundleData resourceData) {
-    String id = resourceData.getId();
-    bundles.put(id, resourceData);
-    invalidate(id);
+    bundles.put(resourceData.getId(), resourceData);
+    invalidate(resourceData);
+  }
+
+  @Override
+  protected void storeLoadedResourceBundle(ResourceBundleData data) {
+    bundles.put(data.getId(), data);
+    invalidate(data.getId());
   }
 
   public PageList<ResourceBundleData> findResourceDescriptions(Query q) {
