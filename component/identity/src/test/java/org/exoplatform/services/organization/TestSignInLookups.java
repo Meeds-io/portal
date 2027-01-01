@@ -55,6 +55,8 @@ public class TestSignInLookups extends AbstractKernelTest {// NOSONAR
 
   private static final String      BY_NAME_CRITERION = "lower(o.name) = :name";
 
+  private static final String      BY_EXACT_NAME     = "o.name = :name AND o.identityType.name = :typeName";
+
   private static final String      JOB_TITLE         = "user.jobtitle";
 
   private static final String      PASSWORD          = "Passw0rd-first";
@@ -150,14 +152,14 @@ public class TestSignInLookups extends AbstractKernelTest {// NOSONAR
   }
 
   /**
-   * The cache of profiles is keyed by the login as stored, the cache of users
-   * by the lower-cased one
+   * The cache of users and the cache of profiles are both keyed by the login as
+   * stored
    */
   public void testAProfileOfAMixedCaseLoginIsReadFromTheStoreAgainOnceItsUserIsSaved() throws Exception {
     createUser("John.Doe-" + UUID.randomUUID());
     String lowerName = userName.toLowerCase(Locale.getDefault());
     assertEquals("first", jobTitle());
-    assertNotNull(cacheHandler().getUserCache().get(lowerName));
+    assertNotNull(cacheHandler().getUserCache().get(userName));
     assertNotNull(cacheHandler().getUserProfileCache().get(userName));
     assertNull(cacheHandler().getUserProfileCache().get(lowerName));
 
@@ -217,11 +219,12 @@ public class TestSignInLookups extends AbstractKernelTest {// NOSONAR
   }
 
   /**
-   * @return the queries sent so far that look a user up by its name
+   * @return the queries sent so far that look a user up by its name, as written
+   *         or ignoring its case
    */
   private long lookups() {
     return Arrays.stream(statistics.getQueries())
-                 .filter(query -> query.contains(BY_NAME_CRITERION))
+                 .filter(query -> query.contains(BY_NAME_CRITERION) || query.contains(BY_EXACT_NAME))
                  .mapToLong(query -> statistics.getQueryStatistics(query).getExecutionCount())
                  .sum();
   }

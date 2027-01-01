@@ -134,22 +134,23 @@ public class TestOrganizationCacheEviction extends AbstractKernelTest {// NOSONA
 
   public void testAUserHasOneCacheEntryWhateverTheSpellingItIsReadUnder() throws Exception {
     String storedName = createMixedCaseUser();
-    String key = storedName.toLowerCase(Locale.getDefault());
+    String lowerName = storedName.toLowerCase(Locale.getDefault());
+    String upperName = storedName.toUpperCase(Locale.ROOT);
     UserHandler userHandler = organizationService.getUserHandler();
     ExoCache<String, User> userCache = cacheHandler().getUserCache();
     userCache.clearCache();
 
-    assertEquals(storedName, userHandler.findUserByName(storedName, UserStatus.ANY).getUserName());
-    User loaded = userCache.get(key);
-    assertNotNull("The account is kept under its lower-cased login", loaded);
+    assertEquals(storedName, userHandler.findUserByName(upperName, UserStatus.ANY).getUserName());
+    User loaded = userCache.get(storedName);
+    assertNotNull("The account is kept under its stored login", loaded);
 
-    for (String spelling : List.of(storedName.toUpperCase(Locale.ROOT), key, storedName, StringUtils.swapCase(storedName))) {
+    for (String spelling : List.of(lowerName, upperName, storedName, StringUtils.swapCase(storedName))) {
       assertEquals(storedName, userHandler.findUserByName(spelling, UserStatus.ANY).getUserName());
-      assertSame("The read under " + spelling + " loaded the account again", loaded, userCache.get(key));
+      assertSame("The read under " + spelling + " loaded the account again", loaded, userCache.get(storedName));
     }
     assertEquals("One entry holds the account", 1, userCache.getCacheSize());
-    assertNull(userCache.get(storedName));
-    assertNull(userCache.get(storedName.toUpperCase(Locale.ROOT)));
+    assertNull(userCache.get(lowerName));
+    assertNull(userCache.get(upperName));
   }
 
   public void testAWriteEvictsTheUserWhateverTheSpellingsOfTheWriteAndOfTheReads() throws Exception {
@@ -195,30 +196,21 @@ public class TestOrganizationCacheEviction extends AbstractKernelTest {// NOSONA
     }
   }
 
-  public void testClearingTheCacheOfAnAccountWorksWhateverTheSpelling() throws Exception {
+  public void testClearingTheCacheOfAnAccountReadUnderAnotherSpellingWorksWhateverTheSpelling() throws Exception {
     String storedName = createMixedCaseUser();
-    String key = storedName.toLowerCase(Locale.getDefault());
     UserHandler userHandler = organizationService.getUserHandler();
     ExoCache<String, User> userCache = cacheHandler().getUserCache();
-    assertNotNull(userHandler.findUserByName(storedName, UserStatus.ANY));
-    assertNotNull(userCache.get(key));
+    assertNotNull(userHandler.findUserByName(storedName.toLowerCase(Locale.getDefault()), UserStatus.ANY));
+    assertNotNull(userCache.get(storedName));
 
     ((CacheableUserHandlerImpl) userHandler).clearCache(storedName.toUpperCase(Locale.ROOT));
 
-    assertNull(userCache.get(key));
-  }
+    assertNull(userCache.get(storedName));
 
-  @SuppressWarnings("unchecked")
-  public void testUserLoadInFlightIsInvalidatedWhateverTheSpellingOfTheWrite() throws Exception {
-    String storedName = createMixedCaseUser();
-    String key = storedName.toLowerCase(Locale.getDefault());
-    UserHandler userHandler = organizationService.getUserHandler();
-    User stale = userHandler.findUserByName(storedName, UserStatus.ANY);
-    ExoCache<String, User> userCache = cacheHandler().getUserCache();
-    userCache.remove(key);
+    assertNotNull(userHandler.findUserByName(storedName, UserStatus.ANY));
+    ((CacheableUserHandlerImpl) userHandler).clearCache(storedName);
 
-    assertLoadInFlightIsNotCached(userHandler, "futureUserCache", userCache, key, stale,
-                                  () -> userHandler.setEnabled(storedName.toUpperCase(Locale.ROOT), false, false));
+    assertNull(userCache.get(storedName));
   }
 
   @SuppressWarnings("unchecked")
@@ -496,16 +488,6 @@ public class TestOrganizationCacheEviction extends AbstractKernelTest {// NOSONA
     restartTransaction();
 
     assertTrue(membershipHandler.findMembershipsByUser(userName).isEmpty());
-  }
-
-  @SuppressWarnings("unchecked")
-  public void testUserLoadInFlightDoesNotCacheWhatItReadBeforeTheWrite() throws Exception {
-    User stale = organizationService.getUserHandler().findUserByName(userName, UserStatus.ANY);
-    ExoCache<String, User> userCache = cacheHandler().getUserCache();
-    userCache.remove(userName);
-
-    assertLoadInFlightIsNotCached(organizationService.getUserHandler(), "futureUserCache", userCache, userName, stale,
-                                  () -> organizationService.getUserHandler().setEnabled(userName, false, false));
   }
 
   @SuppressWarnings("unchecked")

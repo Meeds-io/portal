@@ -2216,21 +2216,21 @@ public class PatchedHibernateIdentityStoreImpl implements IdentityStore, Seriali
     Session hibernateSession = getHibernateSession(ctx);
     String typeName = io.getIdentityType().getName();
     try {
-      if (isAllowNotCaseSensitiveSearch(typeName)) {
-        return hibernateSession.createNamedQuery("HibernateIdentityObject.findIdentityObjectByNameAndTypeIgnoreCase",
-                                                 HibernateIdentityObject.class)
-                               .setParameter(NAME_PROP_NAME, io.getName().toLowerCase())
-                               .setParameter(REALM_NAME_PROP_NAME, getRealmName(ctx))
-                               .setParameter(TYPE_NAME_PROP_NAME, typeName)
-                               .uniqueResult();
-      } else {
-        return hibernateSession.createNamedQuery("HibernateIdentityObject.findIdentityObjectByNameAndType",
-                                                 HibernateIdentityObject.class)
-                               .setParameter(NAME_PROP_NAME, io.getName())
-                               .setParameter(REALM_NAME_PROP_NAME, getRealmName(ctx))
-                               .setParameter(TYPE_NAME_PROP_NAME, typeName)
-                               .uniqueResult();
+      HibernateIdentityObject identityObject = findByName(hibernateSession,
+                                                          "HibernateIdentityObject.findIdentityObjectByNameAndType",
+                                                          io.getName(),
+                                                          getRealmName(ctx),
+                                                          typeName);
+      // With the option, a name that no identity has exactly is looked up again
+      // ignoring its case
+      if (identityObject == null && isAllowNotCaseSensitiveSearch(typeName)) {
+        identityObject = findByName(hibernateSession,
+                                    "HibernateIdentityObject.findIdentityObjectByNameAndTypeIgnoreCase",
+                                    io.getName().toLowerCase(),
+                                    getRealmName(ctx),
+                                    typeName);
       }
+      return identityObject;
     } catch (NonUniqueResultException e) {
       log.log(Level.SEVERE, // NOSONAR
               "The identity of type '" + typeName + "' and with name '" + io.getName() +
@@ -2243,6 +2243,18 @@ public class PatchedHibernateIdentityStoreImpl implements IdentityStore, Seriali
       }
       throw new IdentityException("IdentityObject[ " + io.getName() + " | " + typeName + "] not present in the store.", e);
     }
+  }
+
+  private HibernateIdentityObject findByName(Session hibernateSession,
+                                             String queryName,
+                                             String name,
+                                             String realmName,
+                                             String typeName) {
+    return hibernateSession.createNamedQuery(queryName, HibernateIdentityObject.class)
+                           .setParameter(NAME_PROP_NAME, name)
+                           .setParameter(REALM_NAME_PROP_NAME, realmName)
+                           .setParameter(TYPE_NAME_PROP_NAME, typeName)
+                           .uniqueResult();
   }
 
   private HibernateIdentityObjectRelationshipType getHibernateIdentityObjectRelationshipType(IdentityStoreInvocationContext ctx,

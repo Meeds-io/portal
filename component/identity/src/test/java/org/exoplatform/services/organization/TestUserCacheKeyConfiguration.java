@@ -30,7 +30,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 
+import org.gatein.portal.idm.impl.repository.ExoLegacyFallbackIdentityStoreRepository;
 import org.picketlink.idm.impl.configuration.jaxb2.JAXB2IdentityConfiguration;
+import org.picketlink.idm.impl.configuration.metadata.IdentityRepositoryConfigurationMetaDataImpl;
 import org.picketlink.idm.impl.configuration.metadata.IdentityStoreConfigurationMetaDataImpl;
 import org.picketlink.idm.impl.configuration.metadata.RealmConfigurationMetaDataImpl;
 import org.picketlink.idm.spi.configuration.metadata.IdentityConfigurationMetaData;
@@ -40,16 +42,19 @@ import org.exoplatform.component.test.AbstractKernelTest;
 import org.exoplatform.component.test.ConfigurationUnit;
 import org.exoplatform.component.test.ConfiguredBy;
 import org.exoplatform.component.test.ContainerScope;
+import org.exoplatform.services.cache.CacheService;
 import org.exoplatform.services.cache.ExoCache;
 import org.exoplatform.services.organization.cache.OrganizationCacheHandler;
 import org.exoplatform.services.organization.idm.PicketLinkIDMOrganizationServiceImpl;
 import org.exoplatform.services.organization.idm.PicketLinkIDMService;
 import org.exoplatform.services.organization.idm.UserImpl;
 import org.exoplatform.services.organization.idm.cache.CacheableUserHandlerImpl;
+import org.exoplatform.services.organization.idm.cache.UserNameMatch;
 
 /**
- * How the user cache decides, from the IDM configuration the service parsed,
- * whether it keys an account by its lower-cased login or by the exact one.
+ * How the user handler decides, from the IDM configuration the service parsed,
+ * whether it keys what it keeps about a name by the lower-cased login or by the
+ * exact one.
  */
 @ConfiguredBy({
   @ConfigurationUnit(scope = ContainerScope.ROOT, path = "conf/configuration.xml"),
@@ -99,14 +104,34 @@ public class TestUserCacheKeyConfiguration extends AbstractKernelTest {// NOSONA
     assertFalse(keysByTheLowerCasedLogin(handlerOver(shipped(SHIPPED_DB))));
   }
 
-  public void testTheShippedLdapConfigurationsKeyByTheExactLoginWhateverTheirOption() throws Exception {
+  public void testTheShippedLdapConfigurationsKeyByTheLowerCasedLogin() throws Exception {
     for (String config : SHIPPED_LDAP) {
       IdentityConfigurationMetaData configuration = shipped(config);
-      assertEquals(config + ": the LDAP store declares the option",
-                   "true",
-                   store(configuration, "PortalLDAPStore").getOptionSingleValue(OPTION));
+      assertEquals(config + ": its class does not fold names",
+                   "org.picketlink.idm.impl.store.ldap.ExoLDAPIdentityStoreImpl",
+                   store(configuration, "PortalLDAPStore").getClassName());
 
-      assertFalse(config, keysByTheLowerCasedLogin(handlerOver(configuration)));
+      // Its repository reads a user in the database store
+      assertTrue(config, keysByTheLowerCasedLogin(handlerOver(configuration)));
+    }
+  }
+
+  public void testTheShippedLdapConfigurationsKeyByTheExactLoginWhenTheirPropertyTurnsTheOptionOff() throws Exception {
+    System.setProperty(PROPERTY, "false");
+
+    for (String config : SHIPPED_LDAP) {
+      assertFalse(config, keysByTheLowerCasedLogin(handlerOver(shipped(config))));
+    }
+  }
+
+  public void testARepositoryOfAnotherClassReadsItsMappedStoresSoTheyMustFoldNames() throws Exception {
+    for (String repositoryClass : List.of(ExoLegacyFallbackIdentityStoreRepository.class.getName(),
+                                          "org.example.DirectoryRepository")) {
+      IdentityConfigurationMetaData configuration = shipped(SHIPPED_LDAP[0]);
+
+      setPortalRepositoryClass(configuration, repositoryClass);
+
+      assertFalse(repositoryClass, keysByTheLowerCasedLogin(handlerOver(configuration)));
     }
   }
 
@@ -150,20 +175,46 @@ public class TestUserCacheKeyConfiguration extends AbstractKernelTest {// NOSONA
   public void testTheKeyFoldsTheNameInTheDefaultLocaleAsTheStoresDo() throws Exception {
     Locale previous = Locale.getDefault();
     String name = "TITLE.USER";
+    String storedName = "Title.User";
     ExoCache<String, User> userCache = cacheHandler().getUserCache();
+    ExoCache<String, UserNameMatch> userNameCache = userNameCache();
     String key = name.toLowerCase(Locale.forLanguageTag("tr"));
     try {
       CacheableUserHandlerImpl userHandler = handlerOver(JAXB2IdentityConfiguration.createConfigurationMetaData(TEST_CONFIG));
       Locale.setDefault(Locale.forLanguageTag("tr"));
       assertFalse("The locale makes a difference", key.equals(name.toLowerCase(Locale.ROOT)));
-      userCache.put(key, new UserImpl(name));
+      userCache.put(storedName, new UserImpl(storedName));
+      userNameCache.put(key, new UserNameMatch(name, storedName));
 
       userHandler.clearCache(name);
 
-      assertNull("The account is evicted under the key its store's lookup folds the name to", userCache.get(key));
+      assertNull("What is kept is evicted under the key the store's lookup folds the name to", userNameCache.get(key));
+      assertNull("The account it records is evicted too", userCache.get(storedName));
     } finally {
       Locale.setDefault(previous);
-      userCache.remove(key);
+      userCache.remove(storedName);
+      userNameCache.remove(key);
+    }
+  }
+
+  public void testNothingIsKeptAboutAnAbsentNameWhereTheStoresDoNotFoldNames() throws Exception {
+    IdentityConfigurationMetaData optionOff = JAXB2IdentityConfiguration.createConfigurationMetaData(TEST_CONFIG);
+    store(optionOff, "HibernateStore").getOptions().put(OPTION, List.of("false"));
+
+    IdentityConfigurationMetaData directoryRead = shipped(SHIPPED_LDAP[0]);
+    setPortalRepositoryClass(directoryRead, ExoLegacyFallbackIdentityStoreRepository.class.getName());
+
+    for (IdentityConfigurationMetaData configuration : List.of(optionOff, directoryRead)) {
+      CacheableUserHandlerImpl userHandler = handlerOver(configuration);
+      userNameCache().clearCache();
+      String userName = "Absent-" + UUID.randomUUID();
+      // Read first in its transaction, the only one that would keep it
+      restartTransaction();
+
+      assertNull(userHandler.findUserByName(userName, UserStatus.ANY));
+
+      assertEquals(0, userNameCache().getCacheSize());
+      assertNull(cacheHandler().getUserCache().get(userName));
     }
   }
 
@@ -188,6 +239,7 @@ public class TestUserCacheKeyConfiguration extends AbstractKernelTest {// NOSONA
   public void testEveryStoreThatCanHoldAUserMustMatchWhateverTheCase() throws Exception {
     for (String exactStore : List.of("HibernateStore", "PortalLDAPStore")) {
       IdentityConfigurationMetaData configuration = shipped(SHIPPED_LDAP[0]);
+      setPortalRepositoryClass(configuration, ExoLegacyFallbackIdentityStoreRepository.class.getName());
       ((IdentityStoreConfigurationMetaDataImpl) store(configuration, "PortalLDAPStore")).setClassName(store(configuration,
                                                                                                            "HibernateStore").getClassName());
       assertTrue(keysByTheLowerCasedLogin(handlerOver(configuration)));
@@ -256,22 +308,22 @@ public class TestUserCacheKeyConfiguration extends AbstractKernelTest {// NOSONA
     doReturn(configuration).when(idmService).getConfigMD();
     return new CacheableUserHandlerImpl(cacheHandler(),
                                         getContainer().getComponentInstanceOfType(PicketLinkIDMOrganizationServiceImpl.class),
-                                        idmService);
+                                        idmService,
+                                        userNameCache());
   }
 
   /**
-   * Whether the handler evicts an account whatever the spelling of the name it
-   * is given, which only holds when it keys the accounts by their lower-cased
-   * login
+   * Whether the handler forgets what it keeps about a name whatever the spelling
+   * it is given, which only holds when it keys by the lower-cased login
    */
   private boolean keysByTheLowerCasedLogin(CacheableUserHandlerImpl userHandler) {
-    ExoCache<String, User> userCache = cacheHandler().getUserCache();
-    userCache.put("probe.user", new UserImpl("probe.user"));
+    ExoCache<String, UserNameMatch> userNameCache = userNameCache();
+    userNameCache.put("probe.user", new UserNameMatch("probe.user", null));
     try {
       userHandler.clearCache("PROBE.USER");
-      return userCache.get("probe.user") == null;
+      return userNameCache.get("probe.user") == null;
     } finally {
-      userCache.remove("probe.user");
+      userNameCache.remove("probe.user");
     }
   }
 
@@ -293,6 +345,20 @@ public class TestUserCacheKeyConfiguration extends AbstractKernelTest {// NOSONA
                         .filter(store -> id.equals(store.getId()))
                         .findFirst()
                         .orElseThrow(() -> new IllegalStateException("No store " + id));
+  }
+
+  private static void setPortalRepositoryClass(IdentityConfigurationMetaData configuration, String className) {
+    configuration.getRepositories()
+                 .stream()
+                 .filter(repository -> "PortalRepository".equals(repository.getId()))
+                 .map(IdentityRepositoryConfigurationMetaDataImpl.class::cast)
+                 .findFirst()
+                 .orElseThrow(() -> new IllegalStateException("No portal repository"))
+                 .setClassName(className);
+  }
+
+  private ExoCache<String, UserNameMatch> userNameCache() {
+    return getContainer().getComponentInstanceOfType(CacheService.class).getCacheInstance("portal.UserName");
   }
 
   private OrganizationCacheHandler cacheHandler() {
