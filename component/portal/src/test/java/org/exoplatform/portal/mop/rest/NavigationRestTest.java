@@ -18,6 +18,7 @@
  */
 package org.exoplatform.portal.mop.rest;
 
+import static org.junit.Assert.assertNotEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -30,6 +31,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
+
+import javax.ws.rs.core.HttpHeaders;
 
 import org.junit.After;
 import org.junit.Before;
@@ -50,8 +54,6 @@ import org.exoplatform.portal.mop.navigation.NodeChangeListener;
 import org.exoplatform.portal.mop.navigation.Scope;
 import org.exoplatform.portal.mop.page.PageKey;
 import org.exoplatform.portal.mop.rest.NavigationRest.ResultUserNavigation;
-import org.exoplatform.portal.mop.rest.model.UserNodeBreadcrumbItem;
-import org.exoplatform.portal.mop.rest.model.UserNodeRestEntity;
 import org.exoplatform.portal.mop.service.LayoutService;
 import org.exoplatform.portal.mop.user.UserNavigation;
 import org.exoplatform.portal.mop.user.UserNode;
@@ -66,6 +68,8 @@ import org.exoplatform.services.security.Identity;
 import org.exoplatform.services.test.mock.MockHttpServletRequest;
 
 import jakarta.servlet.http.HttpServletRequest;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 @RunWith(MockitoJUnitRunner.class)
 public class NavigationRestTest extends BaseRestServicesTestCase {
@@ -180,31 +184,26 @@ public class NavigationRestTest extends BaseRestServicesTestCase {
     when(userPortal.getNodes(any(SiteType.class) , any(Scope.class), any(UserNodeFilterConfig.class),anyBoolean())).thenReturn(nodes);
     when(userACL.hasEditPermission(any(Page.class), any(Identity.class))).thenReturn(true);
     ContainerResponse resp = launcher.service("GET", path, "", null, null, envctx);
-    Object entity = resp.getEntity();
 
     assertEquals(200, resp.getStatus());
-    assertNotNull(entity);
-    List<UserNodeRestEntity> resultUserNodes = (List<UserNodeRestEntity>) resp.getEntity();
+    JsonNode resultUserNodes = readEntity(resp);
     assertEquals(1, resultUserNodes.size());
-    assertEquals("*:/platform/users", resultUserNodes.get(0).getPageEditPermission());
-    assertEquals(1, resultUserNodes.get(0).getPageAccessPermissions().length);
-    assertEquals("*:/platform/users", resultUserNodes.get(0).getPageAccessPermissions()[0]);
+    assertEquals("*:/platform/users", resultUserNodes.get(0).get("pageEditPermission").asString());
+    assertEquals(1, resultUserNodes.get(0).get("pageAccessPermissions").size());
+    assertEquals("*:/platform/users", resultUserNodes.get(0).get("pageAccessPermissions").get(0).asString());
 
     when(nodePage.getEditPermission()).thenReturn("manager:/platform/users");
     when(nodePage.getAccessPermissions()).thenReturn(new String[] {"Everyone"});
 
     resp = launcher.service("GET", path, "", null, null, envctx);
-    entity = resp.getEntity();
 
     assertEquals(200, resp.getStatus());
-    assertNotNull(entity);
-    resultUserNodes = (List<UserNodeRestEntity>) resp.getEntity();
+    resultUserNodes = readEntity(resp);
     assertEquals(1, resultUserNodes.size());
-    assertEquals(1, resultUserNodes.size());
-    assertEquals("manager:/platform/users", resultUserNodes.get(0).getPageEditPermission());
-    assertEquals(1, resultUserNodes.get(0).getPageAccessPermissions().length);
-    assertEquals("Everyone", resultUserNodes.get(0).getPageAccessPermissions()[0]);
-    assertEquals("www.test.com", resultUserNodes.get(0).getPageLink());
+    assertEquals("manager:/platform/users", resultUserNodes.get(0).get("pageEditPermission").asString());
+    assertEquals(1, resultUserNodes.get(0).get("pageAccessPermissions").size());
+    assertEquals("Everyone", resultUserNodes.get(0).get("pageAccessPermissions").get(0).asString());
+    assertEquals("www.test.com", resultUserNodes.get(0).get("pageLink").asString());
   }
 
   @Test
@@ -252,34 +251,126 @@ public class NavigationRestTest extends BaseRestServicesTestCase {
                             any(UserNodeFilterConfig.class),
                             nullable(NodeChangeListener.class))).thenReturn(parentNode);
     ContainerResponse resp = launcher.service("GET", path, "", null, null, envctx);
-    Object entity = resp.getEntity();
     assertEquals(200, resp.getStatus());
-    assertNotNull(entity);
-    List<UserNodeRestEntity> resultUserNodes = (List<UserNodeRestEntity>) resp.getEntity();
+    JsonNode resultUserNodes = readEntity(resp);
     assertEquals(1, resultUserNodes.size());
-    List<UserNodeBreadcrumbItem> userNodeBreadcrumbItemList = resultUserNodes.get(0).getUserNodeBreadcrumbItemList();
-    assertNotNull(userNodeBreadcrumbItemList);
+    JsonNode userNodeBreadcrumbItemList = resultUserNodes.get(0).get("userNodeBreadcrumbItemList");
     assertEquals(1, userNodeBreadcrumbItemList.size());
-    assertEquals("1", userNodeBreadcrumbItemList.get(0).getNodeId());
-    assertEquals("usernode", userNodeBreadcrumbItemList.get(0).getName());
-    assertEquals("SAME_TAB", userNodeBreadcrumbItemList.get(0).getTarget());
-    assertEquals("user node label", userNodeBreadcrumbItemList.get(0).getLabel());
-    assertEquals("/portal/siteName/homepage/usernode", userNodeBreadcrumbItemList.get(0).getUri());
+    assertEquals("1", userNodeBreadcrumbItemList.get(0).get("nodeId").asString());
+    assertEquals("usernode", userNodeBreadcrumbItemList.get(0).get("name").asString());
+    assertEquals("SAME_TAB", userNodeBreadcrumbItemList.get(0).get("target").asString());
+    assertEquals("user node label", userNodeBreadcrumbItemList.get(0).get("label").asString());
+    assertEquals("/portal/siteName/homepage/usernode", userNodeBreadcrumbItemList.get(0).get("uri").asString());
 
     when(userNode.getTarget()).thenReturn("NEW_TAB");
     when(nodePage.getType()).thenReturn("LINK");
     when(nodePage.getLink()).thenReturn("www.test.com");
 
     resp = launcher.service("GET", path, "", null, null, envctx);
-    entity = resp.getEntity();
     assertEquals(200, resp.getStatus());
-    assertNotNull(entity);
-    resultUserNodes = (List<UserNodeRestEntity>) resp.getEntity();
+    resultUserNodes = readEntity(resp);
     assertEquals(1, resultUserNodes.size());
-    userNodeBreadcrumbItemList = resultUserNodes.get(0).getUserNodeBreadcrumbItemList();
-    assertNotNull(userNodeBreadcrumbItemList);
+    userNodeBreadcrumbItemList = resultUserNodes.get(0).get("userNodeBreadcrumbItemList");
     assertTrue(userNodeBreadcrumbItemList.size() > 0);
-    assertEquals("NEW_TAB", userNodeBreadcrumbItemList.get(0).getTarget());
-    assertNotNull("www.test.com", userNodeBreadcrumbItemList.get(0).getUri());
+    assertEquals("NEW_TAB", userNodeBreadcrumbItemList.get(0).get("target").asString());
+    assertNotNull("www.test.com", userNodeBreadcrumbItemList.get(0).get("uri").asString());
+  }
+
+  @Test
+  public void testSiteTypeNavigationsAnswersTheSameTagForTheSameContent() throws Exception {
+    mockSiteNode();
+
+    ContainerResponse first = getSiteTypeNavigations(null);
+    ContainerResponse second = getSiteTypeNavigations(null);
+
+    assertEquals(200, first.getStatus());
+    assertEquals("Home", readEntity(first).get(0).get("label").asString());
+    assertTrue(eTag(first).matches("W/\"[0-9a-f]{64}\""));
+    assertEquals(eTag(first), eTag(second));
+    assertEquals("private, no-cache", String.valueOf(first.getHttpHeaders().getFirst(HttpHeaders.CACHE_CONTROL)));
+  }
+
+  @Test
+  public void testSiteTypeNavigationsAnswersNotModifiedToTheClientHoldingTheContent() throws Exception {
+    mockSiteNode();
+    String eTag = eTag(getSiteTypeNavigations(null));
+
+    String hash = eTag.substring(3, eTag.length() - 1);
+
+    // As sent, without the W/, as compressed by a proxy and in a list
+    for (String ifNoneMatch : List.of(eTag,
+                                      "\"" + hash + "\"",
+                                      "W/\"" + hash + "-gzip\"",
+                                      "\"other\", " + eTag)) {
+      ContainerResponse response = getSiteTypeNavigations(ifNoneMatch);
+
+      assertEquals(ifNoneMatch, 304, response.getStatus());
+      assertNull(response.getEntity());
+      assertEquals(eTag, eTag(response));
+      assertEquals("private, no-cache", String.valueOf(response.getHttpHeaders().getFirst(HttpHeaders.CACHE_CONTROL)));
+    }
+  }
+
+  @Test
+  public void testSiteTypeNavigationsAnswersTheBodyWhenTheContentChanged() throws Exception {
+    UserNode userNode = mockSiteNode();
+    String eTag = eTag(getSiteTypeNavigations(null));
+
+    // The reader gets the right to edit the page
+    when(userACL.hasEditPermission(any(Page.class), any(Identity.class))).thenReturn(true);
+    ContainerResponse editable = getSiteTypeNavigations(eTag);
+
+    assertEquals(200, editable.getStatus());
+    assertTrue(readEntity(editable).get(0).get("canEditPage").asBoolean());
+    assertNotEquals(eTag, eTag(editable));
+
+    // The node is renamed, or read in another language
+    when(userNode.getResolvedLabel()).thenReturn("Accueil");
+    ContainerResponse renamed = getSiteTypeNavigations(eTag(editable));
+
+    assertEquals(200, renamed.getStatus());
+    assertEquals("Accueil", readEntity(renamed).get(0).get("label").asString());
+    assertNotEquals(eTag(editable), eTag(renamed));
+  }
+
+  private UserNode mockSiteNode() {
+    Page nodePage = mock(Page.class);
+    UserNode userNode = mock(UserNode.class);
+    UserPortalConfig userPortalConfig = mock(UserPortalConfig.class);
+    UserPortal userPortal = mock(UserPortal.class);
+    PageKey pageKey = PageKey.parse("portal::page::ref");
+    when(layoutService.getPage(pageKey)).thenReturn(nodePage);
+    when(nodePage.getEditPermission()).thenReturn("*:/platform/users");
+    when(nodePage.getAccessPermissions()).thenReturn(new String[] { "Everyone" });
+    when(nodePage.getType()).thenReturn("PAGE");
+    when(userNode.getPageRef()).thenReturn(pageKey);
+    when(userNode.getResolvedLabel()).thenReturn("Home");
+    when(portalConfigService.getUserPortalConfig(anyString(), anyString())).thenReturn(userPortalConfig);
+    when(userPortalConfig.getUserPortal()).thenReturn(userPortal);
+    when(userPortal.getNodes(any(SiteType.class),
+                             any(Scope.class),
+                             any(UserNodeFilterConfig.class),
+                             anyBoolean())).thenReturn(List.of(userNode));
+    return userNode;
+  }
+
+  private ContainerResponse getSiteTypeNavigations(String ifNoneMatch) throws Exception {
+    String path = "/v1/navigations/PORTAL?siteName=SiteName&expand=true";
+    // The mock request looks headers up in lower case, and keeps the given keys
+    Map<String, List<String>> headers = ifNoneMatch == null ? null
+                                                            : Map.of(HttpHeaders.IF_NONE_MATCH.toLowerCase(),
+                                                                     List.of(ifNoneMatch));
+    EnvironmentContext envctx = new EnvironmentContext();
+    envctx.put(HttpServletRequest.class, new MockHttpServletRequest(path, null, 0, "GET", headers));
+    startUserSession("root1");
+    return launcher.service("GET", path, "", null, null, envctx);
+  }
+
+  private static JsonNode readEntity(ContainerResponse response) {
+    return JsonMapper.shared().readTree((byte[]) response.getEntity());
+  }
+
+  private static String eTag(ContainerResponse response) {
+    return String.valueOf(response.getHttpHeaders().getFirst(HttpHeaders.ETAG));
   }
 }

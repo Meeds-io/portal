@@ -18,6 +18,8 @@
  */
 package org.exoplatform.portal.mop.rest;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -28,10 +30,14 @@ import javax.ws.rs.Path;
 import javax.ws.rs.PathParam;
 import javax.ws.rs.Produces;
 import javax.ws.rs.QueryParam;
+import javax.ws.rs.core.CacheControl;
 import javax.ws.rs.core.Context;
+import javax.ws.rs.core.EntityTag;
+import javax.ws.rs.core.HttpHeaders;
 import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
 
+import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import org.exoplatform.container.ExoContainerContext;
@@ -52,6 +58,7 @@ import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 import org.exoplatform.services.organization.Group;
 import org.exoplatform.services.organization.OrganizationService;
+import org.exoplatform.services.rest.impl.provider.JsonEntityProvider;
 import org.exoplatform.services.rest.resource.ResourceContainer;
 import org.exoplatform.services.security.ConversationState;
 import org.exoplatform.services.security.Identity;
@@ -141,6 +148,7 @@ public class NavigationRest implements ResourceContainer {
   @Produces(MediaType.APPLICATION_JSON)
   @Operation(summary = "Gets navigations of one or multiple site navigations", description = "Gets navigations of one or multiple site navigations", method = "GET")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
+      @ApiResponse(responseCode = "304", description = "The answer the client holds is still the current one"),
       @ApiResponse(responseCode = "400", description = "Invalid query input"),
       @ApiResponse(responseCode = "404", description = "Navigation does not exist"),
       @ApiResponse(responseCode = "500", description = "Internal server error") })
@@ -265,11 +273,48 @@ public class NavigationRest implements ResourceContainer {
         nodes = rootNode.getChildren();
       }
       List<UserNodeRestEntity> resultNodes = EntityBuilder.toUserNodeRestEntity(nodes, expand, organizationService, layoutService, userACL, userPortal, expandBreadcrumb);
-      return Response.ok(resultNodes).build();
+      return buildRevalidatedResponse(resultNodes, request.getHeader(HttpHeaders.IF_NONE_MATCH));
     } catch (Exception e) {
       LOG.error("Error retrieving Site {}/{} Navigation", siteTypeName, siteName, e);
       return Response.status(500).build();
     }
+  }
+
+  /**
+   * Answers with the JSON of the entity under a tag of its content, and without
+   * a body to the client which already holds it. The reader's rights and
+   * language change the content, hence its tag: the client revalidates at each
+   * request.
+   *
+   * @param entity answer of the request
+   * @param ifNoneMatch value of the {@code If-None-Match} header, if any
+   * @return the 200 with the JSON, or the 304 without it
+   * @throws IOException when the entity can't be written
+   */
+  private Response buildRevalidatedResponse(Object entity, String ifNoneMatch) throws IOException {
+    ByteArrayOutputStream output = new ByteArrayOutputStream();
+    // The writer of the REST engine, hence the bytes it sends for the entity
+    new JsonEntityProvider().writeTo(entity,
+                                     entity.getClass(),
+                                     entity.getClass(),
+                                     null,
+                                     MediaType.APPLICATION_JSON_TYPE,
+                                     null,
+                                     output);
+    byte[] body = output.toByteArray();
+    // Weak: a proxy compresses the answer, hence not the same bytes
+    EntityTag entityTag = new EntityTag(DigestUtils.sha256Hex(body), true);
+    CacheControl cacheControl = new CacheControl();
+    cacheControl.setPrivate(true);
+    cacheControl.setNoCache(true);
+    // A proxy goes on compressing the answer
+    cacheControl.setNoTransform(false);
+    // Found in a list, and also with the suffix a proxy's compression appends
+    // to it ("<hash>-gzip", "<hash>-br"): no closing quote is expected
+    boolean heldByClient = ifNoneMatch != null && ifNoneMatch.contains('"' + entityTag.getValue());
+    Response.ResponseBuilder response = heldByClient ? Response.notModified()
+                                                     : Response.ok(body, MediaType.APPLICATION_JSON_TYPE);
+    return response.tag(entityTag).cacheControl(cacheControl).build();
   }
 
   private static UserNodeFilterConfig getUserFilterConfig(Visibility[] visibilities, boolean temporalCheck) {
