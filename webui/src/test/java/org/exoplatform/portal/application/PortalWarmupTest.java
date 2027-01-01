@@ -22,12 +22,16 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -42,11 +46,15 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import javax.management.MBeanServer;
 import javax.management.ObjectName;
@@ -56,6 +64,9 @@ import org.junit.Test;
 
 import com.sun.net.httpserver.HttpServer;
 
+import org.exoplatform.commons.utils.PropertyManager;
+import org.exoplatform.container.ExoContainer;
+import org.exoplatform.container.ExoContainerContext;
 import org.exoplatform.groovyscript.GroovyCompilationException;
 import org.exoplatform.groovyscript.text.TemplateService;
 import org.exoplatform.resolver.ResourceResolver;
@@ -265,6 +276,186 @@ public class PortalWarmupTest {
     }
     // Nothing listens on that port any more: the request fails without throwing
     assertEquals(-1, new PortalWarmup(null, null, null).request(URI.create("http://127.0.0.1:" + port + "/portal/login"), true));
+  }
+
+  @Test
+  public void testSaysItIsPendingFromItsStartToItsEnd() throws Exception {
+    Map<String, Object> attributes = new ConcurrentHashMap<>();
+    ServletContext servletContext = servletContext(attributes);
+    when(servletContext.getResourcePaths("/groovy/")).thenReturn(Set.of("/groovy/a.gtmpl"));
+    AtomicReference<Thread> firstSaidOn = new AtomicReference<>();
+    doAnswer(invocation -> {
+      firstSaidOn.compareAndSet(null, Thread.currentThread());
+      attributes.put(invocation.getArgument(0), invocation.getArgument(1));
+      return null;
+    }).when(servletContext).setAttribute(anyString(), any());
+    CountDownLatch compiling = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    TemplateService templateService = mock(TemplateService.class);
+    when(templateService.getTemplate(anyString(), any())).thenAnswer(invocation -> {
+      compiling.countDown();
+      release.await(10, TimeUnit.SECONDS);
+      return null;
+    });
+
+    long before = System.currentTimeMillis();
+    Thread warmup = PortalWarmup.start(container(templateService), application(servletContext));
+    try {
+      // Said by the caller's thread, so before the server can answer a request
+      assertSame(Thread.currentThread(), firstSaidOn.get());
+      assertTrue(compiling.await(10, TimeUnit.SECONDS));
+      // The name the distribution's health check reads
+      long until = (Long) attributes.get("org.exoplatform.portal.warmup.until");
+      assertTrue(until >= before + PortalWarmup.READY_TIMEOUT.toMillis());
+      assertTrue(until <= System.currentTimeMillis() + PortalWarmup.READY_TIMEOUT.toMillis());
+    } finally {
+      release.countDown();
+      warmup.join(10_000);
+    }
+    assertFalse(warmup.isAlive());
+    assertEquals(Map.of(), attributes);
+  }
+
+  @Test
+  public void testStartsOneWarmupForTheApplicationsOfAServletContext() throws Exception {
+    Map<String, Object> attributes = new ConcurrentHashMap<>();
+    ServletContext servletContext = servletContext(attributes);
+    when(servletContext.getResourcePaths("/groovy/")).thenReturn(Set.of("/groovy/a.gtmpl"));
+    CountDownLatch release = new CountDownLatch(1);
+    TemplateService templateService = mock(TemplateService.class);
+    when(templateService.getTemplate(anyString(), any())).thenAnswer(invocation -> {
+      release.await(10, TimeUnit.SECONDS);
+      return null;
+    });
+    ExoContainer container = container(templateService);
+
+    Thread first = PortalWarmup.start(container, application(servletContext));
+    Thread second = null;
+    try {
+      second = PortalWarmup.start(container, application(servletContext));
+      assertNull(second);
+      assertTrue(attributes.containsKey("org.exoplatform.portal.warmup.until"));
+    } finally {
+      release.countDown();
+      first.join(10_000);
+      if (second != null) {
+        second.join(10_000);
+      }
+    }
+    assertFalse(first.isAlive());
+    assertEquals(Map.of(), attributes);
+  }
+
+  @Test
+  public void testItsBoundCannotPassWhileTheServerStarts() throws Exception {
+    Map<String, Object> attributes = new ConcurrentHashMap<>();
+    ServletContext servletContext = servletContext(attributes);
+    ExoContainer container = container(mock(TemplateService.class));
+    AtomicBoolean serverStarted = new AtomicBoolean();
+    when(container.isStarted()).thenAnswer(invocation -> serverStarted.get());
+
+    Thread warmup = PortalWarmup.start(container, application(servletContext));
+    try {
+      // However long the server takes to start
+      assertEquals(Long.MAX_VALUE, attributes.get("org.exoplatform.portal.warmup.until"));
+    } finally {
+      serverStarted.set(true);
+      warmup.join(10_000);
+    }
+    assertEquals(Map.of(), attributes);
+  }
+
+  @Test
+  public void testAWarmupWhoseThreadDoesNotStartIsNotPending() throws Exception {
+    Map<String, Object> attributes = new ConcurrentHashMap<>();
+    ServletContext servletContext = servletContext(attributes);
+    PortalWarmup warmup = new PortalWarmup(null, servletContext, null);
+    // A thread that has already run refuses to start
+    Thread thread = new Thread(() -> {
+    });
+    thread.start();
+    thread.join();
+
+    assertThrows(IllegalThreadStateException.class, () -> warmup.launch(thread));
+    verify(servletContext).setAttribute("org.exoplatform.portal.warmup.until", Long.MAX_VALUE);
+    assertEquals(Map.of(), attributes);
+  }
+
+  @Test
+  public void testCountsItsBoundFromTheServersStart() throws Exception {
+    Map<String, Object> attributes = new ConcurrentHashMap<>();
+    ServletContext servletContext = servletContext(attributes);
+    List<Long> said = new ArrayList<>();
+    doAnswer(invocation -> said.add(invocation.getArgument(1))).when(servletContext).setAttribute(anyString(), any());
+    ExoContainer container = container(mock(TemplateService.class));
+    // The server is not started yet when the warm-up begins to wait
+    when(container.isStarted()).thenAnswer(invocation -> {
+      Thread.sleep(200);
+      return false;
+    }).thenReturn(true);
+
+    Thread warmup = new Thread(new PortalWarmup(container, servletContext, null), PortalWarmup.THREAD_NAME);
+    long before = System.currentTimeMillis();
+    warmup.start();
+    warmup.join(10_000);
+
+    assertEquals(1, said.size());
+    assertTrue(said.toString(), said.get(0) >= before + 200 + PortalWarmup.READY_TIMEOUT.toMillis());
+  }
+
+  @Test
+  public void testAFailedWarmupIsNotPending() {
+    Map<String, Object> attributes = new ConcurrentHashMap<>();
+    ServletContext servletContext = servletContext(attributes);
+    when(servletContext.getResourcePaths("/groovy/")).thenThrow(new IllegalStateException("no resources"))
+                                                     .thenThrow(new NoClassDefFoundError("no class"));
+    PortalWarmup warmup = new PortalWarmup(container(mock(TemplateService.class)), servletContext, null);
+
+    warmup.run();
+    assertEquals(Map.of(), attributes);
+    assertThrows(NoClassDefFoundError.class, warmup::run);
+    assertEquals(Map.of(), attributes);
+    verify(servletContext, times(2)).removeAttribute("org.exoplatform.portal.warmup.until");
+  }
+
+  @Test
+  public void testADisabledWarmupSaysNothing() {
+    ServletContext servletContext = mock(ServletContext.class);
+    PropertyManager.setProperty(PortalWarmup.ENABLED_PROPERTY, "false");
+    try {
+      assertNull(PortalWarmup.start(container(mock(TemplateService.class)), application(servletContext)));
+    } finally {
+      System.clearProperty(PortalWarmup.ENABLED_PROPERTY);
+      PropertyManager.refresh();
+    }
+    verify(servletContext, never()).setAttribute(anyString(), any());
+  }
+
+  private static ServletContext servletContext(Map<String, Object> attributes) {
+    ServletContext servletContext = mock(ServletContext.class);
+    doAnswer(invocation -> attributes.get(invocation.<String> getArgument(0))).when(servletContext).getAttribute(anyString());
+    doAnswer(invocation -> attributes.put(invocation.getArgument(0), invocation.getArgument(1))).when(servletContext)
+                                                                                             .setAttribute(anyString(), any());
+    doAnswer(invocation -> attributes.remove(invocation.<String> getArgument(0))).when(servletContext)
+                                                                                 .removeAttribute(anyString());
+    return servletContext;
+  }
+
+  private static PortalApplication application(ServletContext servletContext) {
+    ServletConfig servletConfig = mock(ServletConfig.class);
+    when(servletConfig.getServletContext()).thenReturn(servletContext);
+    return new PortalApplication(servletConfig);
+  }
+
+  /** A started container of a server without any HTTP connector. */
+  private static ExoContainer container(TemplateService templateService) {
+    ExoContainer container = mock(ExoContainer.class);
+    ExoContainerContext context = mock(ExoContainerContext.class);
+    when(context.getName()).thenReturn("portal");
+    when(container.getContext()).thenReturn(context);
+    when(container.isStarted()).thenReturn(true);
+    when(container.getComponentInstanceOfType(TemplateService.class)).thenReturn(templateService);
+    return container;
   }
 
   private static CompilationFailedException compilerFailure(String script) {

@@ -57,7 +57,8 @@ import jakarta.servlet.ServletContext;
 /**
  * Once the server has started, compiles the portal's templates, then requests
  * the login page once, anonymously, so that the first user's page waits for
- * neither.
+ * neither. Until then it says it is pending on the servlet context, which the
+ * server's health check reads when asked whether the server is ready.
  */
 public class PortalWarmup implements Runnable {
 
@@ -68,6 +69,17 @@ public class PortalWarmup implements Runnable {
   public static final String  URL_PROPERTY      = "exo.portal.warmup.url";
 
   static final String         THREAD_NAME       = "portal-warmup";
+
+  /**
+   * Servlet context attribute set while the warm-up is pending: the instant, in
+   * milliseconds since the epoch, up to which the health check says the server
+   * is not ready, {@link Long#MAX_VALUE} while the thread waits for the
+   * server's start. Same name as in the distribution's health check.
+   */
+  static final String         PENDING_ATTRIBUTE = "org.exoplatform.portal.warmup.until";
+
+  /** From the server's start, the warm-up is pending no longer than this. */
+  static final Duration       READY_TIMEOUT     = Duration.ofMinutes(5);
 
   static final String         TEMPLATES_DIR     = "/groovy/";
 
@@ -92,8 +104,9 @@ public class PortalWarmup implements Runnable {
   }
 
   /**
-   * Starts the warm-up thread, unless in developer mode or disabled by
-   * {@link #ENABLED_PROPERTY}.
+   * Starts the warm-up thread, unless in developer mode, disabled by
+   * {@link #ENABLED_PROPERTY}, or already pending on the application's servlet
+   * context.
    *
    * @param container the portal container
    * @param application the portal application, whose pages render the
@@ -104,9 +117,34 @@ public class PortalWarmup implements Runnable {
     if (!isEnabled(PropertyManager.isDevelopping(), PropertyManager.getProperty(ENABLED_PROPERTY))) {
       return null;
     }
-    Thread thread = new Thread(of(container, application), THREAD_NAME);
+    PortalWarmup warmup = of(container, application);
+    // Each portal request handler initialises its own application, one after
+    // the other, and the controller keeps the first: one warm-up, the first's
+    if (warmup.servletContext.getAttribute(PENDING_ATTRIBUTE) != null) {
+      return null;
+    }
+    Thread thread = new Thread(warmup, THREAD_NAME);
     thread.setDaemon(true);
-    thread.start();
+    return warmup.launch(thread);
+  }
+
+  /**
+   * Says the warm-up is pending, then starts its thread: a thread that does not
+   * start leaves nothing pending.
+   */
+  Thread launch(Thread thread) {
+    // Before the server can answer a request, with a value that cannot pass:
+    // the wait for the server's start has its own limit
+    sayPending(Long.MAX_VALUE);
+    boolean started = false;
+    try {
+      thread.start();
+      started = true;
+    } finally {
+      if (!started) {
+        servletContext.removeAttribute(PENDING_ATTRIBUTE);
+      }
+    }
     return thread;
   }
 
@@ -115,6 +153,8 @@ public class PortalWarmup implements Runnable {
     ExoContainerContext.setCurrentContainer(container);
     try {
       ServerStartupWaiter.awaitServerStartup(container, "Portal warm-up");
+      // The bound counts from the server's start
+      sayPending(System.currentTimeMillis() + READY_TIMEOUT.toMillis());
       compileTemplates(container.getComponentInstanceOfType(TemplateService.class));
       String configuredUrl = PropertyManager.getProperty(URL_PROPERTY);
       URI uri = warmupUri(configuredUrl, getMBeanServer(), container.getContext().getName());
@@ -128,6 +168,8 @@ public class PortalWarmup implements Runnable {
     } catch (RuntimeException e) {
       LOG.warn("Portal warm-up failed", e);
     } finally {
+      // Ended or failed, the warm-up keeps no server out
+      servletContext.removeAttribute(PENDING_ATTRIBUTE);
       ExoContainerContext.setCurrentContainer(null);
     }
   }
@@ -308,6 +350,10 @@ public class PortalWarmup implements Runnable {
         return -1;
       }
     }
+  }
+
+  private void sayPending(long until) {
+    servletContext.setAttribute(PENDING_ATTRIBUTE, until);
   }
 
   private MBeanServer getMBeanServer() {
