@@ -48,7 +48,8 @@ public class LocaleContextInfoUtils {
 
   private static final Log         LOG                      = ExoLogger.getLogger(LocaleContextInfoUtils.class);
 
-  private static final Set<Locale> SUPPORTED_LOCALES        = new HashSet<>();
+  /** Replaced, never modified: requests read it with no lock */
+  private static volatile Set<Locale> sharedLocales         = Collections.emptySet();
 
   /**
    * Computes locale of currently authenticated user based on multiple
@@ -167,20 +168,26 @@ public class LocaleContextInfoUtils {
   }
 
   /**
-   * Helper method to retrieve supportedLocales from LocaleConfigService
+   * Helper method to retrieve supportedLocales from LocaleConfigService. 
+   * Requests that arrive together after a start may each build the set: each one
+   * gets it complete.
    * 
    * @return supportedLocales
    */
   public static Set<Locale> getSupportedLocales() {
-    if (SUPPORTED_LOCALES.isEmpty()) {
+    Set<Locale> locales = sharedLocales;
+    if (locales.isEmpty()) {
       LocaleConfigService localeConfigService = ExoContainerContext.getService(LocaleConfigService.class);
       if (localeConfigService != null) {
+        Set<Locale> configuredLocales = new HashSet<>();
         for (LocaleConfig lc : localeConfigService.getLocalConfigs()) {
-          SUPPORTED_LOCALES.add(lc.getLocale());
+          configuredLocales.add(lc.getLocale());
         }
+        locales = Collections.unmodifiableSet(configuredLocales);
+        sharedLocales = locales;
       }
     }
-    return SUPPORTED_LOCALES;
+    return locales;
   }
 
   /**
