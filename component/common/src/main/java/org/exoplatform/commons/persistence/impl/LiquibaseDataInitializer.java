@@ -20,8 +20,10 @@ package org.exoplatform.commons.persistence.impl;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import javax.naming.Context;
 import javax.naming.InitialContext;
@@ -66,6 +68,19 @@ public class LiquibaseDataInitializer implements Startable, DataInitializer {
   private String                 liquibaseContexts;
 
   private List<ChangeLogsPlugin> changeLogsPlugins               = new ArrayList<>();
+
+  /**
+   * The (datasource name, changelog) pairs applied. A container lifecycle
+   * plugin starts this component before the others, then the container starts it
+   * again with every other one.
+   */
+  private final Set<List<String>> appliedChangeLogs              = new HashSet<>();
+
+  /**
+   * The changelogs that {@link #applyChangeLog(DataSource, String)} could not
+   * apply
+   */
+  private final Set<String>       failedChangeLogs               = new HashSet<>();
 
   public LiquibaseDataInitializer(InitialContextInitializer initialContextInitializer, // NOSONAR
                                                                                        // added
@@ -157,7 +172,9 @@ public class LiquibaseDataInitializer implements Startable, DataInitializer {
 
   /**
    * Initialize the data with Liquibase with the given datasource. Iterates over
-   * all the changelogs injected by the change logs plugins and executes them.
+   * all the changelogs injected by the change logs plugins and executes those
+   * not applied yet to their datasource. A changelog that could not be applied
+   * is executed again by the next call.
    */
   @Override
   public void initData(String datasourceName) { // NOSONAR
@@ -189,8 +206,15 @@ public class LiquibaseDataInitializer implements Startable, DataInitializer {
           }
         }
         for (String changelogsPath : changeLogsPlugin.getChangelogPaths()) {
-          LOG.info("  * processing changelog " + changelogsPath);
-          applyChangeLog(changelogDatasource, changelogsPath);
+          List<String> changeLog = List.of(StringUtils.defaultIfBlank(changelogDatasourceName, datasourceName),
+                                           changelogsPath);
+          if (!appliedChangeLogs.contains(changeLog)) {
+            LOG.info("  * processing changelog " + changelogsPath);
+            applyChangeLog(changelogDatasource, changelogsPath);
+            if (!failedChangeLogs.remove(changelogsPath)) {
+              appliedChangeLogs.add(changeLog);
+            }
+          }
         }
       }
     }
@@ -211,8 +235,10 @@ public class LiquibaseDataInitializer implements Startable, DataInitializer {
       Liquibase liquibase = new Liquibase(changelogsPath, new ClassLoaderResourceAccessor(), database);// NOSONAR
       liquibase.update(liquibaseContexts);
     } catch (SQLException e) {
+      failedChangeLogs.add(changelogsPath);
       LOG.error("Error while getting a JDBC connection from datasource {} - Cause : {}", datasourceName, e.getMessage(), e);
     } catch (LiquibaseException e) {
+      failedChangeLogs.add(changelogsPath);
       LOG.error("Error while applying liquibase changelogs {} - Cause : {}", changelogsPath, e.getMessage(), e);
     } finally {
       if (database != null) {
